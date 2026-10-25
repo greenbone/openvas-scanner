@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-// Expand table of contents for the open part of the manual.
-
-$(function () {
+function expandtocforopensection() {
     var title = document.title.split(" - ")[1];
 
     var xpath = "//a[text()='" + title + "']";
@@ -20,4 +18,6 @@ $(function () {
             element.classList.add("active");
         }
     }
-});
+}
+
+window.addEventListener("load", expandtocforopensection);
