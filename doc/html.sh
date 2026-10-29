@@ -29,58 +29,63 @@ print_progress() {
     fi
 }
 
-make_entry() {
-    toc="$toc<li>"
+printtocentry() {
+    local page="$1"
 
-    line=$(head -n 1 "$entry")
-    title=${line:2}
+    pagesource="${page}"
+    if [[ -d "${page}" ]]; then
+        pagesource="${page}/index.md"
+    fi
+    header="$(head -n1 "${pagesource}")"
+    title="${header:2}"
+    href="${pagesource%.md}.html"
 
     case "${title}" in
         *" - "*)
             echo "Don't use space minus space ( - ) in titles, that will trip up toc expansion" >&2
-            echo "Bailing on $entry"
+            echo "Bailing on $page" >&2
             exit 65
             ;;
     esac
 
-    link=$entry
-    link=${link//manual/html}
-    link=${link//.md/.html}
-    link=${link#"$root_dir_prefix"}
-    
-    toc="$toc<a href=%ROOT%$link>$title</a>"
+    printf '<ul class="collapsible">'
+    printf '<li><a href="%s">%s</a></li>' "${href/#.\//%ROOT%}" "${title}"
 
-    toc="$toc</li>"
+    if [[ -d "${page}" ]]; then
+        printdirtoc "${page}"
+    fi
+
+    printf '</ul>'
+
+    print_progress
 }
 
-recursive_toc() {
-    if [ $first == 0 ]; then
-        first=1
-        toc="$toc<ul class=\"collapsible\">" 
-        entry="$search_dir"/index.md
-        make_entry
-        toc="$toc</ul>"
-    fi
-    for entry in "$search_dir"/*
-    do
-        toc="$toc<ul class=\"collapsible\">"     
-        # In case of folder iterate through it
-        if [[ -d $entry ]]; then
-            search_dir="$entry"
-            entry="$entry"/index.md
-            make_entry
-            entry=${entry//\/index.md/""}
-            recursive_toc
-        # Else make an entry for the file
-        elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
-            print_progress
-            filename="$(basename -- $entry)"
-            if [ $filename != index.md ]; then
-                make_entry
-            fi
-        fi
-        toc="$toc</ul>"
-    done
+printdirtoc() {
+    local relativesubdir="$1"
+    local page
+
+    pagesindir="$(find "${relativesubdir}" \
+                      -mindepth 1 \
+                      -maxdepth 1 \
+                      -type d \
+                      -o \
+                      -type f \
+                      -a -name '*.md' \
+                      -a '!' -name index.md)"
+    sortedpagesindir="$(sort <<<"${pagesindir}")"
+    while read -r page; do
+        printtocentry "${page}"
+    done <<<"${sortedpagesindir}"
+}
+
+printtoc() {
+    manualsdir="$1"
+    olddir="$(pwd)"
+    cd "${manualsdir}"
+
+    printtocentry .
+    printf '\n'
+    cd "${olddir}"
 }
 
 create_html_dict() {
@@ -136,11 +141,9 @@ mkdir html/css
 mkdir html/js
 mkdir html/images
 
-first=0
 base_dir=$( cd "$(dirname "${BASH_SOURCE[0]}")" ; pwd -P )/
 template=$(<templates/template.html)
 root_dir=""
-root_dir_prefix="$base_dir"html/
 
 cp templates/style.css html/css/
 css_path=css/style.css
@@ -148,15 +151,12 @@ cp templates/script.js html/js/
 js_path=js/script.js
 cp images/*.svg html/images/
 
-toc=""
-
 search_dir="$base_dir"manual
 nfiles="$(find "$search_dir"/ -type f -a -name '*.md'| wc -l)"
+echo "Creating table of contents for html pages..."
 cfiles=0
-echo "Creating Table of Content for html pages..."
-recursive_toc
+toc="$(printtoc "${search_dir}")"
 
-search_dir="$base_dir"manual
 echo "Creating html pages..."
 cfiles=0
 recursive_html
