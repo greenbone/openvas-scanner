@@ -10,15 +10,15 @@ local function isreadable(path)
    return true
 end
 
---- Verify local link targets.
+--- Verify and adjust local link targets.
 -- Relies on Pandoc being called with one input file at a time.
 function Link (el)
    if el.target:sub(1, 8) == "https://" then
-      -- Not a local target, not checked.
+      -- Not a local target, not verified or adjusted.
       return nil
    end
    if el.target:sub(1, 7) == "http://" then
-      -- Not a local target, not checked.
+      -- Not a local target, not verified or adjusted.
       return nil
    end
    local docpath = PANDOC_STATE.input_files[1]
@@ -49,5 +49,7 @@ function Link (el)
             docpath,
             path))
    end
-   return nil
+   -- Adjust local targets to point to the rendered files.
+   el.target = el.target:gsub("[.]md", ".html")
+   return el
 end

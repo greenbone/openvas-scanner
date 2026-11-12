@@ -97,9 +97,8 @@ create_html_dict() {
 }
 
 make_html() {
-    content=$(pandoc --lua-filter "${base_dir}verify-links.lua" \
+    content=$(pandoc --lua-filter "${base_dir}fix-links.lua" \
                      -f markdown -t html $entry)
-    content=${content//.md/.html}
 
     head_name=$(head -n 1 $entry)
     head_name=${head_name//\# /}
