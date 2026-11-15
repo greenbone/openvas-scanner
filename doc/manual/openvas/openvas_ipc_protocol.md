@@ -5,7 +5,7 @@ This protocol allows the communication between parent and child process in the o
 ## Data Handling
 The data to be sent/retrieve is stored inside a structure with two fields: `data_type` and an `union` of different data members
 
-``` c
+```c
 struct ipc_data
 {
   enum ipc_data_type type;
@@ -28,7 +28,7 @@ Currently, the following data types are supported
 
 The `enum ipc_data_type` has also the IPC_DT_ERROR definition for unknown types.
 
-``` c
+```c
 enum ipc_data_type
 {
   IPC_DT_ERROR = -1,
@@ -44,7 +44,7 @@ Currently, there are three data holders, which correspond to the supported data 
 
 - **ipc_hostname:** used to send / retrieve new hostnames.
 
-``` c
+```c
 struct ipc_hostname
 {
   char *source;        // source value
@@ -56,7 +56,7 @@ struct ipc_hostname
 
 - **ipc_user_agent:** used to send/retrieve new hostnames.
 
-``` c
+```c
 struct ipc_user_agent
 {
   char *user_agent;      // user_agent value
@@ -66,7 +66,7 @@ struct ipc_user_agent
 
 - **ipc_lsc:** used to send/retrieve the LSC data_ready flag.
 
-``` c
+```c
 struct ipc_lsc
 {
   gboolean data_ready; // flag indicating that lsc data is in the kb
@@ -88,14 +88,13 @@ The following examples show how the Json message looks like for the different da
   "source":"TLS certificate",
   "hostname":"localhost"
 }
-  ```
+```
 - *ipc_user_agent:*
 ```json
 {
   "type":1,
   "user-agent":"Orange Agent"
 }
-  
 ```
 
 - *ipc_lsc:*
@@ -104,12 +103,11 @@ The following examples show how the Json message looks like for the different da
   "type":2,
   "data_ready":"True"
 }
-  
 ```
 
 The following code shows how to use the different functions for ipc communication:
 
-``` c
+```c
 #include <stdio.h>
 #include <openvas/misc/ipc_openvas.h>
 
@@ -149,7 +147,7 @@ Inter-process communication is done using pipes. Therefore, an IPC context is in
 Each process has an IPC context, which is de following data structure. The variable context
 contains the two files descriptors (read/write) created and used for pipe communication.
 
-``` c
+```c
 struct ipc_context
 {
   enum ipc_protocol type;
@@ -189,7 +187,7 @@ For retrieving a message, it is quite similar to sending one. Having a context, 
 
 An example of usage can be seen in *src/attack.c:read_ipc()*
 
-``` c
+```c
 static void
 read_ipc (struct ipc_context *ctx)
 {
@@ -215,4 +213,3 @@ read_ipc (struct ipc_context *ctx)
               break;
 ...
 ```
-

@@ -30,7 +30,7 @@ and the key `test` will be dropped.
 
 ## Returns
 
-An ascending sorted array. 
+An ascending sorted array.
 
 ## EXAMPLES
 

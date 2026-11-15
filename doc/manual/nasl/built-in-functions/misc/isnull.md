@@ -23,7 +23,6 @@ if (0 == NULL)
 yields true and prints `0 == NULL`
 
 ```
-
 if (isnull(0))
   display('0 == NULL');
 ```

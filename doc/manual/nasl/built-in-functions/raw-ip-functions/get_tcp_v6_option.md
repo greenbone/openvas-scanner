@@ -16,7 +16,7 @@ Get a TCP option from a IPv6 datagram. Its arguments are:
 
 - tcp: is the IP datagram.
 - option: is the name of the field to get
-  
+
 Valid IP options to get are:
 
 - 2: TCPOPT_MAXSEG, values between 536 and 65535

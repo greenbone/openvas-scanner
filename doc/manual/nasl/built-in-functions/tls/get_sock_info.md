@@ -25,7 +25,7 @@
 ## DESCRIPTION
 
 Retrieve various information about an active socket.
-It requires the NASL socket number and a string to select the information to retrieve. 
+It requires the NASL socket number and a string to select the information to retrieve.
 
 Valid selection string arguments are:
 -encaps: Return the encapsulation of the socket. Example output: ‘TLScustom‘.
