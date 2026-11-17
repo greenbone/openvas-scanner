@@ -5,10 +5,6 @@
 
 set -euo pipefail
 
-# Do not substitute matching portion of pattern for every & character
-# in the replacement text when doing pattern substitution.
-shopt -u patsub_replacement
-
 print_progress() {
     cfiles=$((cfiles + 1))
     terminal_width=$(tput cols)
@@ -86,31 +82,32 @@ make_html() {
     local entry="$1"
     local root_dir="$2"
 
-    content=$(pandoc --lua-filter "${base_dir}/fix-links.lua" \
-                     -f markdown -t html $entry)
-
-    head_name=$(head -n 1 $entry)
-    head_name=${head_name//\# /}
-
+    head_name="$(head -n 1 $entry)"
+    pagetitle="${head_name//\# /}"
     file="${entry//manual/html}"
     file="${file//.md/.html}"
     relativefile="${file/#${base_dir}\/html/.}"
     # Find this page in the table of contents and mark it as selected.
-    selectedtoc="${toc/href=\"${relativefile}\"/href=\"${relativefile}\" class=\"selected\"}"
+    selectedtoc="${toc/href=\"${relativefile}\"/& class=\"selected\"}"
     # Make references to other pages relative to this one.
     relativetoc="${selectedtoc//.\//${root_dir}/}"
 
-    html=$template
-    html=${html//\%TITLE\%/${head_name}}
-    html=${html//\%CSS\%/${root_dir}/${css_path}}
-    html=${html//\%TOC\%/${relativetoc}}
-    html=${html//\%CONTENT\%/${content}}
-    
-    file=$entry
-    file=${file//manual/html}
-    file=${file//.md/.html}
-
-    echo "$html" > "$file"
+    pandoc --standalone \
+           --lua-filter "${base_dir}/fix-links.lua" \
+           --variable "title-prefix:Openvas user manual" \
+           --variable "pagetitle:${pagetitle}" \
+           --variable "mainfont:sansfont" \
+           --variable "fontsize:18px" \
+           --variable "margin-left:10px" \
+           --variable "margin-right:0" \
+           --variable "margin-top:0" \
+           --variable "margin-bottom:0" \
+           --variable "toc:true" \
+           --variable "table-of-contents:${relativetoc}" \
+           --variable "document-css:true" \
+           --css "${root_dir}/${css_path}" \
+           --output "${file}" \
+           -- "${entry}"
 }
 
 recursive_html() {
@@ -137,7 +134,6 @@ mkdir html/css
 mkdir html/images
 
 base_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")"; pwd -P)
-template=$(<templates/template.html)
 root_dir="."
 
 cp templates/style.css html/css

@@ -3,80 +3,72 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-nav {
+/* Many of these style rules are here to override what pandoc(1) puts
+   inline in each page it generates. To succeed in that (without
+   asking pandoc to skip document-css) their selectors need to be more
+   specific than the ones being overridden. Compare with the output of
+   `pandoc --print-default-data-file templates/styles.html` and see
+   the pandoc call in html.sh to reason about what conditionals and
+   variables will result in or simply the output in any file generated
+   by html.sh. */
+
+nav#TOC {
     height: 100%;
     width: 20%;
     position: fixed;
     z-index: 1;
     top: 0;
     left: 0;
+    overflow-wrap: normal;
     overflow-x: hidden;
+    overflow-y: scroll;
     padding-top: 20px;
     padding-left: 10px;
     background-color: #dadada;
 }
 
-nav a {
+nav#TOC a {
     text-decoration: none;
     padding: 2px 8px 2px 0px;
-    font-size: 18px;
-    color: #333333;
     display: block;
 }
 
 /* Hide most of the table of contents. */
-nav ul {
+nav#TOC ul {
     display: none;
     padding: 0px 10px;
+    margin: 0;
 }
 
 /* Show table of contents for selected page, its ancestors, their
    siblings and its direct descendants. */
-nav ul:has(a.selected),
-nav ul:has(a.selected)>ul {
+nav#TOC ul:has(a.selected),
+nav#TOC ul:has(a.selected)>ul {
     display: block;
 }
 
-nav li {
+nav#TOC li {
+    list-style: revert;
     padding-left: 0px;
 }
 
-nav a:hover {
+nav#TOC a:hover {
     text-decoration: underline dotted;
 }
 
-nav a.selected {
+nav#TOC a.selected {
     text-decoration: underline;
 }
 
-h1 {
-    font-size: 25px;
+body p {
+    margin: 0.7em 0;
 }
 
-h2 {
-    font-size: 20px;
+h1, h2 {
+    margin-top: 0.9em;
+    margin-bottom: 0.7em;
 }
 
 img {
-    max-width: 100%;
     height: auto;
-}
-
-main {
-    height: 100%;
-    width: 80%;
-    position: fixed;
-    overflow-y: scroll;
-    z-index: 1;
-    top: 0;
-    right: 0;
-    padding-top: 20px;
-    background-color: #ffffff;
-}
-
-main article {
-    position: relative;
-    padding-left: 20px;
-    padding-bottom: 20px;
-    color: #000000;
 }
