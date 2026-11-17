@@ -82,7 +82,7 @@ The following examples show how the Json message looks like for the different da
 
 
 - *ipc_hostname:*
-```
+```json
 {
   "type":0,
   "source":"TLS certificate",
@@ -90,7 +90,7 @@ The following examples show how the Json message looks like for the different da
 }
   ```
 - *ipc_user_agent:*
-```
+```json
 {
   "type":1,
   "user-agent":"Orange Agent"
@@ -99,7 +99,7 @@ The following examples show how the Json message looks like for the different da
 ```
 
 - *ipc_lsc:*
-```
+```json
 {
   "type":2,
   "data_ready":"True"

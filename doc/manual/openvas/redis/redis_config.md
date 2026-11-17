@@ -60,7 +60,7 @@ directive.
 
 For instance:
 
-```
+```ini
 databases 128
 ```
 
@@ -76,8 +76,8 @@ server will have to serve:
 
 For instance:
 
-```
-maxclients    512
+```ini
+maxclients 512
 ```
 
 ## Volatile keys
@@ -115,7 +115,7 @@ See also: https://redis.io/docs/latest/commands/monitor/
 
 To enter an interactive mode type
 
-```
+```console
 $ redis-cli -s <path to the redis server socket>
 
 redis /run/redis-openvas/redis.sock> keys *
@@ -128,7 +128,7 @@ OK
 Then you can search for keys with a pattern (*"keys *"* will dump all
 keys present):
 
-```
+```console
 redis /run/redis-openvas/redis.sock[1]> keys "*ALARM*"
 ```
 
@@ -138,7 +138,7 @@ When the scanner is not active, the store is empty.
 The keys contain sets, not strings. So instead of the `get` command
 you need to use `smembers` to view the content:
 
-```
+```console
 redis /run/redis-openvas/redis.sock[1]> smembers Sun/VirtualBox/Lin/Ver
 1) "4.3.12.93733"
 ```

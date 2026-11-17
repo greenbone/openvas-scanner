@@ -32,7 +32,7 @@ needs to set a new KB, it will start to search from DB 1.
 
 We can see this with the command line client redis-cli:
 
-```
+```console
 $ redis-cli -s /run/redis-openvas/redis.sock
 
 redis /run/redis-openvas/redis.sock> SELECT 0
@@ -53,7 +53,7 @@ use. Another way to see the same is using the command
  `HGET GVM.__GlobalDBIndex 1` to check directly if there is a key named “1” in
 the hash. If the key exist, we will get the value stored there.
 
-```
+```console
 redis /run/redis-openvas/redis.sock> HGET GVM.__GlobalDBIndex 1
 "1"
 
@@ -69,7 +69,7 @@ In DB 1 is stored the NVT’s metadata (what before was in .nvti files) and
 other information such as NVT’s timestamps and Checksums, for signature
 verification.
 
-```
+```console
 redis /run/redis-openvas/redis.sock[3]> SELECT 1
 OK
 
@@ -92,7 +92,7 @@ hosts, a network) and the port list, a list of plugins to be launched and other
 necessary data to perform the scan. When OpenVAS is started, it gets an scan-id
 as command parameter.
 
-```
+```shell
 openvas --scan-start=<scan-id>
 ```
 

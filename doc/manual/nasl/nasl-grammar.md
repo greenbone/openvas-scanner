@@ -251,7 +251,7 @@ Every type is automatically converted into booleans when a boolean is needed (fo
 
 NULL and the array operator Reading an array element from a NULL value will immediately convert it into an array. An empty array of course, but no more an undefined variable. For example:
 
-```
+```nasl
 v = NULL;
 # isnull(v)=TRUE and typeof(v)="undef"
 x = v[2];
@@ -283,7 +283,7 @@ This variable will be NULL in interpreters below NASL_LEVEL 2190.
 
 The following may be put at the start of scripts that need this function:
 
-```
+```nasl
 if (NASL_LEVEL < 2190) exit(0); # _FCT_ANON_ARGS is not implemented
 ```
 

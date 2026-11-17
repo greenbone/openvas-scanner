@@ -16,7 +16,7 @@ Sorts the values of an array in ascending order. When given a dict it will drop 
 
 So when given an dict:
 
-```
+```cs
 a["test"] = 1;
 a[1] = 0;
 b = sort(a);
