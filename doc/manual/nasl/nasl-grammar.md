@@ -249,7 +249,7 @@ Every type is automatically converted into booleans when a boolean is needed (fo
 
 **NULL**
 
-NULL and the array operator Reading an array element from a NULL value will immediately convert it into an array. An empty array of course, but no more an undefined variable. For example:
+NULL and the array operator; Reading an array element from a NULL value will immediately convert it into an array. An empty array of course, but no more an undefined variable. For example:
 
 ```nasl
 v = NULL;
@@ -259,7 +259,7 @@ x = v[2];
 # But isnull(v)=FALSE and typeof(v)="array"
 ```
 
-NULL and isnull If it should be checked whether a variable is undefined, isnull(var) has to be used. Testing the equality with the NULL constant (var == NULL) is not a good idea as NULL will be converted to 0 or the empty string "" according to the type of the variable. This is necessary to ensure that variables are "automatically initialized" – changing this would probably break some existing scripts.
+NULL and isnull; If it should be checked whether a variable is undefined, isnull(var) has to be used. Testing the equality with the NULL constant (var == NULL) is not a good idea as NULL will be converted to 0 or the empty string "" according to the type of the variable. This is necessary to ensure that variables are "automatically initialized" – changing this would probably break some existing scripts.
 
 **String**
 
