@@ -21,6 +21,7 @@ An integer value, the socket
 ## EXAMPLES
 
 Open and close a socket. Use the socket to send a get request:
+
 ```cpp
 soc = http_open_socket (port: 80);
 

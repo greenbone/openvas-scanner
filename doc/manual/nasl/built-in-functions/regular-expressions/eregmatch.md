@@ -39,6 +39,7 @@ Error during pattern matching.
 ## EXAMPLES
 
 Match a string with *find_all* disabled and enabled:
+
 ```c#
 a = "abbc abbc";
 

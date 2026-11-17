@@ -21,6 +21,7 @@ It returns an integer or NULL on error.
 ## EXAMPLES
 
 Get the handle identifier
+
 ```cpp
 h = http2_handle();
 display(h);

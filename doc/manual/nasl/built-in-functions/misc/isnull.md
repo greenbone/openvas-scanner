@@ -15,6 +15,7 @@
 Returns true when the given unnamed argument is null.
 
 Although semantically equal `isnull` behaves different than `== NULL` while 
+
 ```
 if (0 == NULL)
   display('0 == NULL');

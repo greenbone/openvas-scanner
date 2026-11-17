@@ -18,6 +18,7 @@ The first positional argument contains the SSH session ID as *int* returned by *
 
 A comma separated list with enabled authentication methods or *NULL*.
 The *NULL* value can have different reasons:
+
 - The session ID is invalid
 - No SSH user is set
 - No authentication methods are enabled

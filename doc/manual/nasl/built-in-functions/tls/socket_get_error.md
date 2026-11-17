@@ -9,6 +9,7 @@
 *int* **socket_get_error**(int);
 
 **socket_get_error** It takes one unnamed arguments.
+
 - arg1 - must be valid index of a cached socket.
 
 ## DESCRIPTION

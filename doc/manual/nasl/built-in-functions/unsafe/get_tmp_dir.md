@@ -29,6 +29,7 @@ no access to the temporary directory
 ## EXAMPLES
 
 Get path to tmp directory and create file
+
 ```cpp
 path = get_tmp_dir();
 if(path) {

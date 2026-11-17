@@ -27,6 +27,7 @@ Return FAKE_CELL, or NULL on error
 ## EXAMPLES
 
 Leave a multicast group
+
 ```cpp
 join_multicast_group("224.0.0.1");
 join_multicast_group("224.0.0.1");

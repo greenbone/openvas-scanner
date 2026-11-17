@@ -15,6 +15,7 @@
 Get the encapsulation used for the given port.
 
 Currently, there are the following encapsulation types:
+
 - ENCAPS_AUTO = 0, Request auto detection.
 - ENCAPS_IP = 1, this is the “transport” value for a pure TCP socket.
 - ENCAPS_SSLv23 = 2, this is the “transport” value for a SSL connection in compatibility mode. Note that the find_service plugin will never declare a port with this "encapsulation", but you may use it in a script.

@@ -17,6 +17,7 @@ It is identical to close but this may change in the future.
 ## EXAMPLES
 
 Open and close a socket. Use the socket to send a get request:
+
 ```cpp
 soc = http_open_socket (port: 80);
 

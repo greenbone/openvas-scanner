@@ -22,6 +22,7 @@ It returns a string (the formatted request). Null on error
 ## EXAMPLES
 
 Get and display the formatted post request:
+
 ```cpp
 data = "some data";
 req = http_post(port: 80, item: "http://localhost/index.html", data: data);

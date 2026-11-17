@@ -27,6 +27,7 @@ The first positional argument is missing.
 ## EXAMPLES
 
 Conversion of a string:
+
 ```c#
 a = hexstr('a!\n');
 

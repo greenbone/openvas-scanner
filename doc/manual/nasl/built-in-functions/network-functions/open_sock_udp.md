@@ -21,6 +21,7 @@ A positive integer as a NASL socket, 0 on connection error or NULL on other erro
 ## EXAMPLES
 
 Open and close a socket
+
 ```cpp
 soc = open_sock_udp(5060);
 close(soc);

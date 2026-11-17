@@ -15,6 +15,7 @@
 Send a frame to the currently scanned host with the option to listen to the answer.
 
 The arguments are:
+
 - frame: the frame to send, created with **[forge_frame(3nasl)](forge_frame.md)**
 - pcap_active: option to capture the answer, default is TRUE
 - pcap_filter: filter for the answer

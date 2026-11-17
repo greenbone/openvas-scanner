@@ -11,14 +11,17 @@
 **http_get** takes one argument.
 
 ## DESCRIPTION
+
 After performing a request, is possible to get the response code calling this function and giving the handle identifier.
 
 ## RETURN VALUE
+
 It returns an intenger with the response code. Null on error
 
 ## EXAMPLES
 
 Get and display the response code:
+
 ```cpp
 h = http2_handle();
 display(h);

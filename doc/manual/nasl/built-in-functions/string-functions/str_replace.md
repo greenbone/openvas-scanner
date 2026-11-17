@@ -33,6 +33,7 @@ The argument *string* or *find* are missing.
 ## EXAMPLES
 
 1. Replace a string:
+
 ```c#
 a = str_replace(string: "abbcbbdbbe", find: "bb", replace: "xx");
 

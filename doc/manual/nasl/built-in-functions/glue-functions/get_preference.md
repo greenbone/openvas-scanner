@@ -13,6 +13,7 @@
 ## DESCRIPTION
 
 This function is necessary to retrieve some preferences. Its argument is:
+
 0. name of the argument to retrieve
 
 ## RETURN VALUE
@@ -26,6 +27,7 @@ Value of the preference or *NULL* on error.
 ## EXAMPLES
 
 Get the preference port_range:
+
 ```c#
 p = get_preference(’port_range’); # returns something like 1-65535
 ```

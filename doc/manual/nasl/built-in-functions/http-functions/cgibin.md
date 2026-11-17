@@ -21,6 +21,7 @@ String containing the path.
 ## EXAMPLES
 
 Get and display the path:
+
 ```cpp
 path = cgibin();
 display (path);

@@ -17,6 +17,7 @@ This function is used to open a file descriptor to be able to either read or wri
 *name* is a *string* parameter. It contains the path of the file.
 
 *mode* is a *string* parameter. It contains the mode in which the file is opened. There are 5 modes:
+
 - r: read only
 - w: write only + create
 - w+: write only + truncate + create

@@ -1,4 +1,4 @@
-# HostFunctions
+# Host Functions
 
 ## GENERAL
 

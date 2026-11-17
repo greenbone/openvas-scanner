@@ -9,6 +9,7 @@
 *any* **open_priv_sock_udp**(dport: *int*, sport: *int*);
 
 **open_priv_sock_udp** takes two named integer arguments:
+
 - dport is the destination port
 - sport is the source port, which may be inferior to 1024.
 
@@ -28,6 +29,7 @@ Return a socket, NULL on error.
 ## EXAMPLES
 
 Open and close a socket
+
 ```cpp
 soc = open_priv_sock_udp(dport: 443, sport: 1000);
 close(soc);

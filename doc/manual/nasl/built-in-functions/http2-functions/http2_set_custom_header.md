@@ -21,6 +21,7 @@ It returns an integer or NULL on error.
 ## EXAMPLES
 
 Set a new element in the header
+
 ```cpp
 h = http2_handle();
 display(h);

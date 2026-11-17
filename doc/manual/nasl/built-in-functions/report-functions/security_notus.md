@@ -10,6 +10,7 @@
 
 **security_notus** The security_notus take following arguments:
 - *result* This is a notus result given as a json like structure. The structure should have one of the following formats:
+
 ```json
 {
     "oid": "[oid]",
@@ -24,6 +25,7 @@
 }
 ```
 The fixed part of the json structure could also be given by a single version and a specifier:
+
 ```json
 {
     "oid": "[oid]",
@@ -38,6 +40,7 @@ The fixed part of the json structure could also be given by a single version and
 }
 ```
 In case of Skiron results the json structure looks like a dictionary:
+
 ```json
 {
   "oid": "[oid]",

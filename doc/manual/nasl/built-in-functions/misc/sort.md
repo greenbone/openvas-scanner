@@ -21,7 +21,9 @@ a["test"] = 1;
 a[1] = 0;
 b = sort(a);
 ```
+
 than b will be
+
 ```
 [0: 0, 1: 1]
 ```

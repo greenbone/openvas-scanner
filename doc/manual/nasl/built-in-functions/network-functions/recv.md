@@ -26,6 +26,7 @@ String with the received data or NULL on error.
 ## EXAMPLES
 
 Open a socket, receive data, close the socket and finally display the data.
+
 ```cpp
 soc = open_sock_tcp(port);
 data = recv(socket: soc, length: 4096);

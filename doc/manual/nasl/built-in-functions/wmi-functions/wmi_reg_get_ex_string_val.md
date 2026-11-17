@@ -7,19 +7,29 @@
 ## SYNOPSIS
 
 *string* **wmi_reg_get_bin_val**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *string* **wmi_reg_get_dword_val**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *string* **wmi_reg_get_ex_string_val**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *string* **wmi_reg_get_mul_string_val**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *string* **wmi_reg_get_qword_val**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *string* **wmi_reg_get_sz**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *bool* **wmi_reg_set_dword_val**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *bool* **wmi_reg_set_ex_string_val**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *bool* **wmi_reg_set_qword_val**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
+
 *bool* **wmi_reg_set_string**(wmi_handle: *int*, hive: *int*, key: *string*, val_name: *string*);
 
 ## DESCRIPTION
 
 All function described here get or set different values in the registry:
+
 - bin: binary data in any form.
 - dword: a 32-bit number
 - qword: a 64-bit number

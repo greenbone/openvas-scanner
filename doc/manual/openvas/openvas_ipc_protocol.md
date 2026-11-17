@@ -82,6 +82,7 @@ The following examples show how the Json message looks like for the different da
 
 
 - *ipc_hostname:*
+
 ```json
 {
   "type":0,
@@ -89,7 +90,9 @@ The following examples show how the Json message looks like for the different da
   "hostname":"localhost"
 }
 ```
+
 - *ipc_user_agent:*
+
 ```json
 {
   "type":1,
@@ -98,6 +101,7 @@ The following examples show how the Json message looks like for the different da
 ```
 
 - *ipc_lsc:*
+
 ```json
 {
   "type":2,

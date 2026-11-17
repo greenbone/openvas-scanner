@@ -27,6 +27,7 @@ The split string as an *array*
 ## EXAMPLES
 
 1. Split string with keeping separator:
+
 ```c#
 a = split("aabaabaa", sep: "b");
 
@@ -35,6 +36,7 @@ display(a);
 ```
 
 2. Split string discarding separator:
+
 ```c#
 a = split("aabaabaa", sep: "b", keep: FALSE);
 

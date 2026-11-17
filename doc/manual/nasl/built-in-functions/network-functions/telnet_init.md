@@ -25,6 +25,7 @@ Return FAKE_CELL, or Null on error
 ## EXAMPLES
 
 Open a socket and print the telnet banner.
+
 ```cpp
 soc = open_sock_tcp(21);
 banner = telnet_init(soc);

@@ -7,10 +7,15 @@
 ## SYNOPSIS
 
 *array* **snmpv1_get**(port: *int*, protocol: *string*, community: *string*, oid: *string*);
+
 *array* **snmpv1_getnext**(port: *int*, protocol: *string*, community: *string*, oid: *string*);
+
 *array* **snmpv2c_get**(port: *int*, protocol: *string*, community: *string*, oid: *string*);
+
 *array* **snmpv2c_getnext**(port: *int*, protocol: *string*, community: *string*, oid: *string*);
+
 *array* **snmpv3_get**(port: *int*, protocol: *string*, community: *string*, oid: *string*);
+
 *array* **snmpv3_getnext**(port: *int*, protocol: *string*, username: *string*, authpass: *string*, authproto: *string*, privpass: *string*, privproto: string);
 
 ## DESCRIPTION
@@ -46,6 +51,7 @@ For **snmpv1_getnext**, **snmpv2c_getnext** and **snmpv3_getnext** an *array* of
 In case of an Error these functions return an *array* containing two values. The first is always an error code as *int* and the second one a reason as *string*
 
 Error can be caused by:
+
 - An missing function argument
 - Invalid port value
 - Invalid protocol value
@@ -53,6 +59,7 @@ Error can be caused by:
 ## EXAMPLE
 
 1. Display SNMP v1 network device and iterate through the next 5 entries:
+
 ```c++
 oid = '.1.3.6.1.2.1.1.1.0';
 
@@ -73,6 +80,7 @@ for (i = 0; i < 5; i++)
 ```
 
 2. Display SNMP v2 network device and iterate through the next 5 entries:
+
 ```c++
 oid = '.1.3.6.1.2.1.1.1.0';
 
@@ -92,6 +100,7 @@ for (i = 0; i < 5; i++)
 ```
 
 3. Display SNMP v3 network device and iterate though the next 6 entries:
+
 ```c++
 oid = '.1.3.6.1.2.1.1.1.0';
 

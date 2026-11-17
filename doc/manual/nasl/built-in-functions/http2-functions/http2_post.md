@@ -24,6 +24,7 @@ It returns a string (the http response). Null on error
 ## EXAMPLES
 
 Get and display the formatted post request:
+
 ```cpp
 h = http2_handle();
 display(h);

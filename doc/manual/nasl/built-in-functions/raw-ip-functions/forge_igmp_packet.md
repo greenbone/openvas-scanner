@@ -13,6 +13,7 @@
 ## DESCRIPTION
 
 Fills an IP datagram with IGMP data. Note that the ip_p field is not updated. It returns the modified IP datagram. Its arguments are:
+
 - ip: IP datagram that is updated.
 - data: Payload.
 - code: IGMP code. 0 by default.
@@ -31,6 +32,7 @@ The modified IP datagram or NULL on error.
 ## EXAMPLES
 
 Forge the forged igmp packet:
+
 ```cpp
 ip_packet = forge_ip_packet(ip_v : 4,
                      ip_hl : 5,

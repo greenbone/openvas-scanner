@@ -5,6 +5,7 @@
 These functions are mainly used for performing HTTP2 request.
 
 ## TABLE OF CONTENT
+
 - **[http2_handle](http2_handle.md)** - Creates a handle for http requests.
 - **[http2_close_handle](http2_close_handle.md)** - Close a handle for http requests previously initialized.
 - **[http2_get_response_code](http2_get_response_code.md)** - Get the http response code after performing a HTTP request.

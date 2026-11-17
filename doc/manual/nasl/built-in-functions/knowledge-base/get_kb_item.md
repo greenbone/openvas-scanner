@@ -25,6 +25,7 @@ KB item, either *int* or *string* or None, when key does not exist
 ## EXAMPLES
 
 **1**: Create an entry, and get it
+
 ```cpp
 set_kb_item(name: "foo", value: "bar");
 display(get_kb_item("foo"));
@@ -32,6 +33,7 @@ display(get_kb_item("foo"));
 ```
 
 **2**: Create multiple entries and get them by forking
+
 ```cpp
 set_kb_item(name: "hosts", value: "foo");
 set_kb_item(name: "hosts", value: "bar");

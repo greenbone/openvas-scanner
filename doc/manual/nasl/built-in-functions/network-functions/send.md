@@ -9,6 +9,7 @@
 *any* **send**(socket: *soc*, data: *string*, length: *int*, option: *int*);
 
 **send** takes the following named arguments:
+
 - socket: the socket, of course.
 - data: the data block. A string is expected here (pure or impure, this does not matter).
 - length: is optional and will be the full data length if not set
@@ -29,6 +30,7 @@ Return the amount of bytes sent on success. NULL on error.
 ## EXAMPLES
 
 Open and send data on socket.
+
 ```cpp
 data = "foo bar";
 soc = open_sock_tcp(port);

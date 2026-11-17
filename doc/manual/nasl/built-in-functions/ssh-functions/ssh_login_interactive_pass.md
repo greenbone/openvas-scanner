@@ -23,6 +23,7 @@ Alternatively an non-interactive authentication can be done with **[ssh_userauth
 ## RETURN VALUE
 
 An *int* representing the status.
+
 - 0 indicates a success
 - -1 indicates a failure
 
