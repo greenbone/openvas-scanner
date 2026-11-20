@@ -3,7 +3,7 @@
 - [Redis Data Model for OpenVAS](#redis-data-model-for-openvas)
   - [DB 0: In-Use List](#db-0-in-use-list)
   - [DB 1: NVTI Cache](#db-1-nvti-cache)
-  - [DB 2 .. DB N: Temporary KB for tasks and single scanned host](#db-2--db-n-temporary-kb-for-tasks-and-single-scanned-host)
+  - [DB 2 .. DB N: Temporary KB for tasks and single scanned host](#db-2-..-db-n-temporary-kb-for-tasks-and-single-scanned-host)
     - [Temporary KB for task](#temporary-kb-for-task)
     - [Temporary KB for a single host](#temporary-kb-for-a-single-host)
   - [Data Content Examples](#data-content-examples)
