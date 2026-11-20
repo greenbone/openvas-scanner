@@ -32,7 +32,7 @@ It returns a dictionary with the fields:
 
 ## EXAMPLES
 
-```cpp
+```cs
 display(localtime());
 ```
 

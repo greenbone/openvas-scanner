@@ -20,7 +20,7 @@ Compressed data.
 
 ## EXAMPLES
 
-```cpp
+```cs
 compressed = gzip("very large", headformat: "gzip");
 ```
 

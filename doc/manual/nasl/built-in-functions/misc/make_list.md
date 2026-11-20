@@ -26,7 +26,7 @@ Returns an indexed array made out of the arguments. The index starts at 0.
 
 ## EXAMPLES
 
-```cpp
+```cs
 arr = [0, 2, 3];
 a = make_list('a', 1, arr);
 ```

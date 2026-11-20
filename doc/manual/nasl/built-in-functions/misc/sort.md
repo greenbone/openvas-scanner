@@ -36,7 +36,7 @@ An ascending sorted array.
 
 ## EXAMPLES
 
-```cpp
+```cs
 a["test"] = 2;
 a[1] = 3;
 

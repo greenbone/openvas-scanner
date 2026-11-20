@@ -30,7 +30,7 @@ Returns TRUE if it could login successfully, FALSE otherwise (e.g. wrong passwor
 
 Performs an ftp login.
 
-```cpp
+```cs
 soc = open_sock_tcp(23);
 ftp_log_in(socket: soc, user: "foo", pass: "bar");
 ```

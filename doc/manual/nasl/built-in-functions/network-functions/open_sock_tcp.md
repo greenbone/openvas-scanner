@@ -28,7 +28,7 @@ A positive integer as a NASL socket, 0 on connection error or NULL on other erro
 
 Open and close a socket
 
-```cpp
+```cs
 ftpPort= 21;
 
 # Specifying the defaults plus ARCFOUR-128:

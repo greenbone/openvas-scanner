@@ -30,7 +30,7 @@ Return a socket, NULL on error.
 
 Open and close a socket
 
-```cpp
+```cs
 soc = open_priv_sock_udp(dport: 443, sport: 1000);
 close(soc);
 ```

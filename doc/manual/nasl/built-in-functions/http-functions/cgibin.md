@@ -22,7 +22,7 @@ String containing the path.
 
 Get and display the path:
 
-```cpp
+```cs
 path = cgibin();
 display (path);
 ```

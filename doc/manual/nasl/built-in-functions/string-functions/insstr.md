@@ -37,7 +37,7 @@ The first index is greater than the size of the string.
 
 1. Example with only start index given:
 
-```c#
+```cs
 a = insstr('aaaa', 'b', 2);
 
 display(a);
@@ -46,7 +46,7 @@ display(a);
 
 2. Example with start and end index given:
 
-```c#
+```cs
 a = insstr('aaaa', 'b', 2, 2);
 
 display(a);
@@ -55,7 +55,7 @@ display(a);
 
 3. Second index greater than the first one:
 
-```c#
+```cs
 a = insstr('aaaa', 'b', 2, 1);
 # Prints insstr: warning! 1st index 2 greater than 2nd index 1
 

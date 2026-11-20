@@ -41,7 +41,7 @@ KB items as a list of key-value pairs or None if array size is 0
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_add_preference(name:"Service scan", type:"checkbox", value:"no", id:2);
 ```
 

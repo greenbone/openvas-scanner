@@ -59,7 +59,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_tag(name:"summary", value:"The remote host is missing one or more known mitigation(s) on Linux Kernel side for the referenced 'Meltdown' hardware vulnerabilities.");
 
   script_tag(name:"vuldetect", value:"Checks previous gathered information on the mitigation status reported by the Linux Kernel.");

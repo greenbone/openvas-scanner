@@ -40,19 +40,19 @@ parameter *expire* is -1
 
 **1**: Create an entry, which expires after 10 minutes
 
-```cpp
+```cs
 set_kb_item(name: "foo", value: "bar", expire: 600);
 ```
 
 **2**: Create an entry, which does not expire
 
-```cpp
+```cs
 set_kb_item(name: "age", value: "42");
 ```
 
 **3**: Create a list
 
-```cpp
+```cs
 set_kb_item(name: "hosts", value: "foo");
 set_kb_item(name: "hosts", value: "bar");
 ```

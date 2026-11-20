@@ -26,7 +26,7 @@ When either the given socket is not valid or when it was not possible to get the
 
 ## EXAMPLES
 
-```cpp
+```cs
 port = 22;
 soc = open_sock_tcp( port );
 if ( !soc )

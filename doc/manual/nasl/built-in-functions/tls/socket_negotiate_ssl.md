@@ -40,7 +40,7 @@ When either the given socket is not valid or when it was not possible to negotia
 
 ## EXAMPLES
 
-```cpp
+```cs
 port = 22;
 soc = open_sock_tcp( port, transport:ENCAPS_IP );
 if ( !soc )

@@ -32,7 +32,7 @@ Returns NULL when a given parameter is null.
 
 ## EXAMPLES
 
-```cpp
+```cs
 hash = tls1_prf(secret: "my_secret", seed: "a", label: "very secure", outlenL 48);
 ```
 

@@ -22,7 +22,7 @@ It returns an intenger with the response code. Null on error
 
 Get and display the response code:
 
-```cpp
+```cs
 h = http2_handle();
 display(h);
 

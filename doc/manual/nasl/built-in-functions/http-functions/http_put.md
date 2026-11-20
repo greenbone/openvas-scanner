@@ -23,7 +23,7 @@ It returns a string (the formatted request). Null on error
 
 Get and display the formatted put request:
 
-```cpp
+```cs
 data = "some data";
 req = http_put(port: 80, item: "http://localhost/index.html", data: data);
 display (req);

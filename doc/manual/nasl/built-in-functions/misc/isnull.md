@@ -16,14 +16,14 @@ Returns true when the given unnamed argument is null.
 
 Although semantically equal `isnull` behaves different than `== NULL` while 
 
-```
+```cs
 if (0 == NULL)
   display('0 == NULL');
 ```
 
 yields true and prints `0 == NULL`
 
-```
+```cs
 if (isnull(0))
   display('0 == NULL');
 ```
@@ -36,7 +36,7 @@ Returns true when the given unnamed argument is null.
 
 ## EXAMPLES
 
-```cpp
+```cs
 if (!isnull(0))
   display('0 != NULL');
 ```

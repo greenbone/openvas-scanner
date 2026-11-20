@@ -32,7 +32,7 @@ missing or negative *fp* argument
 
 **1**: Open file descriptor, read file, close it
 
-```cpp
+```cs
 fd = file_open(name: "foo/bar.txt", mode: "w");
 txt = file_read(fp: fd, length: 10);
 file_close(fd);

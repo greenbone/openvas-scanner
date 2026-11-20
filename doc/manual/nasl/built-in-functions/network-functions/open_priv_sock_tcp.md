@@ -31,7 +31,7 @@ Return a socket, NULL on error.
 
 Open and close a socket
 
-```cpp
+```cs
 soc = open_priv_sock_tcp(dport: 443, sport: 1000);
 close(soc);
 ```

@@ -24,7 +24,7 @@ Returns *NULL* if the realm is not found or the krb5.conf file could not be open
 
 ## EXAMPLES
 
-```c#
+```cs
 kdc = insstr(realm: 'EXAMPLE.COM');
 display(kdc);
 ```

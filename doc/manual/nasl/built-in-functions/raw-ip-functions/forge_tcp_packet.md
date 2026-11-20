@@ -40,7 +40,7 @@ The modified IP datagram or NULL on error.
 
 Dump the forged tcp packet:
 
-```cpp
+```cs
 ip_packet = forge_ip_packet(ip_v : 4,
                      ip_hl : 5,
                      ip_tos : 0,

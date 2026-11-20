@@ -60,7 +60,7 @@ Error can be caused by:
 
 1. Display SNMP v1 network device and iterate through the next 5 entries:
 
-```c++
+```cs
 oid = '.1.3.6.1.2.1.1.1.0';
 
 protocol = 'udp';
@@ -81,7 +81,7 @@ for (i = 0; i < 5; i++)
 
 2. Display SNMP v2 network device and iterate through the next 5 entries:
 
-```c++
+```cs
 oid = '.1.3.6.1.2.1.1.1.0';
 
 protocol = 'udp';
@@ -101,7 +101,7 @@ for (i = 0; i < 5; i++)
 
 3. Display SNMP v3 network device and iterate though the next 6 entries:
 
-```c++
+```cs
 oid = '.1.3.6.1.2.1.1.1.0';
 
 port = 161;

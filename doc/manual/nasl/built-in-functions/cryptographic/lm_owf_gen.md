@@ -30,7 +30,7 @@ Returns NULL when given data is null or when the algorithm is not supported by t
 
 ## EXAMPLES
 
-```cpp
+```cs
 hash = lm_owf_gen("test");
 ```
 

@@ -22,7 +22,7 @@ Returns the seconds counted from 1st January 1970 as an integer.
 
 ## EXAMPLES
 
-```cpp
+```cs
 display(unixtime());
 ```
 

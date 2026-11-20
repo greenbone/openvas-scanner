@@ -24,7 +24,7 @@ The first positional argument is the command which is searched for.
 
 Search for a command and run it
 
-```cpp
+```cs
 if ( find_in_path("foo") ) {
     out = pread(cmd: "foo", argv: NULL, cd: FALSE, drop_privileges_user: NULL);
 }

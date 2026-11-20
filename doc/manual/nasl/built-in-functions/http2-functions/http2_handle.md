@@ -22,7 +22,7 @@ It returns an integer or NULL on error.
 
 Get the handle identifier
 
-```cpp
+```cs
 h = http2_handle();
 display(h);
 ```

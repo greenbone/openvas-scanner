@@ -40,7 +40,7 @@ Returns an ICMP element from a IP datagram.
 
 Dump the forged udp packet:
 
-```cpp
+```cs
 data = "some data";
 
 UDP_LEN = strlen(blat) + 8;

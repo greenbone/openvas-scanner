@@ -28,6 +28,6 @@ Value of the preference or *NULL* on error.
 
 Get the preference port_range:
 
-```c#
+```cs
 p = get_preference(’port_range’); # returns something like 1-65535
 ```

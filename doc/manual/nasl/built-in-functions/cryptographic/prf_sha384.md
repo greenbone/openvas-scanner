@@ -28,7 +28,7 @@ Returns NULL when a given parameter is null.
 
 ## EXAMPLES
 
-```cpp
+```cs
 hash = prf_sha384(secret: "my_secret", seed: "a", label: "very secure", outlenL 48);
 ```
 

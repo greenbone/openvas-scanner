@@ -40,7 +40,7 @@ When an invalid socket index is given it returns 0 which can be misleading.
 
 ## EXAMPLES
 
-```cpp
+```cs
 port = 4242;
 soc = open_sock_tcp(port);
 if( !soc )

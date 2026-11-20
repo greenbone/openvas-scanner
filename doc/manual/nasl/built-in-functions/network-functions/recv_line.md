@@ -30,7 +30,7 @@ String with the received data or NULL on error.
 
 Open a socket, receive data, close the socket and finally display the data.
 
-```cpp
+```cs
 soc = open_sock_tcp(port);
 data = recv_line(socket: soc, length: 4096, timeout: 10);
 close(soc);

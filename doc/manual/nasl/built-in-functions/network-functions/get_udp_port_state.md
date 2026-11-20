@@ -24,7 +24,7 @@ Returns TRUE if it is open and FALSE otherwise.
 
 Get and display the state of the given port.
 
-```cpp
+```cs
 st = get_udp_port_state(port);
 display(st);
 ```

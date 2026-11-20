@@ -31,7 +31,7 @@ Return the amount of bytes sent on success. NULL on error.
 
 Open and send data on socket.
 
-```cpp
+```cs
 data = "foo bar";
 soc = open_sock_tcp(port);
 n = send(socket:soc, data: data);

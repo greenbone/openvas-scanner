@@ -26,7 +26,7 @@ Return FAKE_CELL, or Null on error
 
 Open and close a socket
 
-```cpp
+```cs
 soc = open_sock_tcp(port);
 close(soc);
 ```

@@ -25,7 +25,7 @@ It returns a string (the http response). Null on error
 
 Get and display the formatted head request:
 
-```cpp
+```cs
 h = http2_handle();
 display(h);
 

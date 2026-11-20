@@ -56,7 +56,7 @@ WMI connection failed or missing WMI support.
 
 Integrated example of an :
 
-```c#
+```cs
 usrname = get_kb_item( "SMB/login" );
 passwd  = get_kb_item( "SMB/password" );
 

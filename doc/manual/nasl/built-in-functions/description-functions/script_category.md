@@ -32,7 +32,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_category(<category>);
 ```
 

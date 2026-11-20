@@ -26,6 +26,6 @@ Return
 
 ## EXAMPLES
 
-```cpp
+```cs
 display(typeof('a'));
 ```
