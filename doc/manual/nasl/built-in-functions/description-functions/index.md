@@ -19,7 +19,7 @@ All those functions but script_get_preference are only used in the "description 
 - **[script_require_keys](script_require_keys.md)** - sets the list of “KB items” that must be set to run this script.
 - **[script_require_ports](script_require_ports.md)** - sets the list of TCP ports that must be open to run this script in “optimize mode”.
 - **[script_require_udp_ports](script_require_udp_ports.md)** - sets the list of UDP ports that must be open to run this script in “optimize mode”.
-- **[script_tag](script_tag.md)** - sets additional information. Takes a named string argument:
+- **[script_tag](script_tag.md)** - sets additional information. Takes a named string argument.
 - **[script_timeout](script_timeout.md)** - sets the default timeout of the plugin.
 - **[script_version](script_version.md)** - sets the plugin's version.
 - **[script_xref](script_xref.md)** - Add a cross reference to the meta data.

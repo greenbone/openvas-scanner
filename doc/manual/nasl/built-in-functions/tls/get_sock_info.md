@@ -15,7 +15,7 @@
   -encaps: Return the encapsulation of the socket. Example output: ‘TLScustom‘.
   -tls-proto: Return a string with the actual TLS protocol in use. ‘n/a‘ is returned if no SSL/TLS session is active. Example output: ”TLSv1”.
   -tls-kx: Return a string describing the key exchange algorithm. Example output: ‘RSA‘.
-  -tls-certtype: Return the type of the certificate in use by the session. Example output: ‘X.509‘
+  -tls-certtype: Return the type of the certificate in use by the session. Example output: ‘X.509‘.
   -tls-cipher: Return the cipher algorithm in use by the session; Example output: ‘AES-256-CBC‘.
   -tls-mac: Return the message authentication algorithms used by the session. Example output: ‘SHA1‘.
   -tls-auth: Return the peer’s authentication type. Example output: ‘CERT‘.
