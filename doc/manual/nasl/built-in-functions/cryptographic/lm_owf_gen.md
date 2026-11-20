@@ -16,9 +16,9 @@ lm_owf_gen is a type of hash function. It produces the LM Hash (part of NTLM) fo
 **[NTLMv1_HASH(3nasl)](NTLMv1_HASH.md)** function. This is the counterpart to the
 **[nt_owf_gen(3nasl)](nt_owf_gen.md)** function.
 
-LM - Lan Manager
-OWF - one way function
-gen - generate
+- LM - Lan Manager
+- OWF - one way function
+- gen - generate
 
 ## RETURN VALUE
 
