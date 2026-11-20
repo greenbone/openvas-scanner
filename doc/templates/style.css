@@ -24,14 +24,16 @@ nav a {
     display: block;
 }
 
+/* Hide most of the table of contents. */
 nav ul {
     display: none;
     padding: 0px 10px;
 }
 
-nav>ul,
-nav ul.active,
-nav ul.active>ul {
+/* Show table of contents for selected page, its ancestors, their
+   siblings and its direct descendants. */
+nav ul:has(a.selected),
+nav ul:has(a.selected)>ul {
     display: block;
 }
 
