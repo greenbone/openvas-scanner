@@ -19,7 +19,7 @@ print_progress() {
     for ((i=0; i < empty; i++)); do
         echo -ne " " >&2
     done
-    echo -ne "]$percent%" >&2
+    echo -ne "]${percent}%" >&2
     if ((cfiles == nfiles)); then
         echo -ne "\ndone.\n" >&2
     else
@@ -82,7 +82,7 @@ make_html() {
     local entry="$1"
     local root_dir="$2"
 
-    head_name="$(head -n 1 $entry)"
+    head_name="$(head -n 1 "${entry}")"
     pagetitle="${head_name//\# /}"
     file="${entry//manual/html}"
     file="${file//.md/.html}"
@@ -114,14 +114,14 @@ recursive_html() {
     local search_dir="$1"
     local root_dir="$2"
 
-    for entry in "$search_dir"/*
+    for entry in "${search_dir}/"*
     do 
         # In case of folder iterate through it
-        if [[ -d $entry ]]; then
+        if [[ -d "${entry}" ]]; then
             mkdir "${entry/manual/html}"
             recursive_html "${entry}" "${root_dir}/.."
         # Else make an entry for the file
-        elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
+        elif [[ -f "${entry}" ]] && [[ "${entry}" =~ .md$ ]]; then
             print_progress
             make_html "${entry}" "${root_dir}"
         fi
@@ -140,8 +140,8 @@ cp templates/style.css html/css
 css_path=css/style.css
 cp images/*.svg html/images
 
-search_dir="$base_dir/manual"
-nfiles="$(find "$search_dir" -type f -a -name '*.md'| wc -l)"
+search_dir="${base_dir}/manual"
+nfiles="$(find "${search_dir}" -type f -a -name '*.md'| wc -l)"
 echo "Creating table of contents for html pages..."
 cfiles=0
 toc="$(printtoc "${search_dir}")"
