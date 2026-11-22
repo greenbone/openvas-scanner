@@ -90,12 +90,6 @@ printtoc() {
     cd "${olddir}"
 }
 
-create_html_dict() {
-    dict=$entry
-    dict=${dict//manual/html}
-    mkdir $dict
-}
-
 make_html() {
     content=$(pandoc --lua-filter "${base_dir}fix-links.lua" \
                      -f markdown -t html $entry)
@@ -123,7 +117,7 @@ recursive_html() {
     do 
         # In case of folder iterate through it
         if [[ -d $entry ]]; then
-            create_html_dict
+            mkdir "${entry/manual/html}"
             search_dir="$entry"
             root_dir="$root_dir../"
             recursive_html
