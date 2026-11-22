@@ -1,10 +1,10 @@
 # SSH Functions
 
-## GENERAL
+## General
 
 Used for SSH connections and interactions
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[sftp_enabled_check](sftp_enabled_check.md)** - checks if SFTP is enabled on the target system
 - **[ssh_connect](ssh_connect.md)** - connect to the target via TCP and setup an SSH connection

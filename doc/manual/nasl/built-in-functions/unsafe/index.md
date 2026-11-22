@@ -1,10 +1,10 @@
 # Unsafe functions
 
-## GENERAL
+## General
 
 "unsafe" functions are working with the scanner host file system. It is possible to open, read and write files as well as run commands.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[file_close](file_close.md)** - close a file descriptor
 - **[file_open](file_open.md)** - opens a file descriptor

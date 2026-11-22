@@ -4,7 +4,7 @@
 
 In case of error, all those functions returns a value that can be interpreted as FALSE (most of the time NULL).
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[close](close.md)** - closes the given socket.
 - **[end_denial](end_denial.md)** - end denial

@@ -1,10 +1,10 @@
 # MISC functions
 
-## GENERAL
+## General
 
 Here you can find general purpose functions.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[dec2str](dec2str.md)** - converts given num as str
 - **[defined_func](defined_func.md)** - check if a given function is defined

@@ -1,10 +1,10 @@
 # Cryptographic functions
 
-## GENERAL
+## General
 
 These section contains all NASL function, which are related to cryptographic.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[aes128_cbc_encrypt](aes128_cbc_encrypt.md)** - encrypts given data with AES 128 CBC mode.
 - **[aes128_ccm_decrypt_auth](aes128_ccm_decrypt_auth.md)** - decrypts given data including a authentication token with AES 128 CCM mode.

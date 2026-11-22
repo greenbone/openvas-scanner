@@ -1,10 +1,10 @@
 # TLS functions
 
-## GENERAL
+## General
 
 These functions are related to the handling of the sockets within a NASL script - for example the implementation of the NASL built-ins open_sock_tcp, send, recv, recv_line, and close.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[get_sock_info](get_sock_info.md)** - takes an unnamed integer as socket, unnamed string as keyword and optional asstring argument
 - **[socket_cert_verify](socket_cert_verify.md)** - takes an previously opened socket.

@@ -1,10 +1,10 @@
 # HTTP Functions
 
-## GENERAL
+## General
 
 These functions are mainly used for formatting HTTP request, and for opening and closing http sockets.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[cgibin](cgibin.md)** - Get the cgi-bin path elements.
 - **[http_close_socket](http_close_socket.md)** - closes a socket.

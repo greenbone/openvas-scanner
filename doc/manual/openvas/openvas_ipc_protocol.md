@@ -144,7 +144,7 @@ main(int argc, char **argv)
 }
 ```
 
-# Sending and retrieving IPC messages.
+## Sending and retrieving IPC messages
 
 Inter-process communication is done using pipes. Therefore, an IPC context is initialized when a new process is created. This opens the pipe and the child inherits the file descriptors, stablishing the communication between parent and child process.
 
