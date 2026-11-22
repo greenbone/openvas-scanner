@@ -74,7 +74,10 @@ printtoc() {
     cd "${manualsdir}"
 
     printtocentry .
-    printf '\n'
+    # Final toc line can not be scrolled into view when a big
+    # directory like cryptographic is selected without some trailing
+    # padding.
+    printf '<hr style="visibility: hidden">\n'
     cd "${olddir}"
 }
 
