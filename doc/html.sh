@@ -78,22 +78,25 @@ printtoc() {
     cd "${olddir}"
 }
 
-make_html() {
-    local entry="$1"
-    local root_dir="$2"
+renderpage() {
+    local pagedir="$1"
+    local pagestem="$2"
 
-    head_name="$(head -n 1 "${entry}")"
-    pagetitle="${head_name//\# /}"
-    file="${entry//manual/html}"
-    file="${file//.md/.html}"
-    relativefile="${file/#${base_dir}\/html/.}"
+    # Compute how to refer to other pages from this one.
+    slashes="${pagedir//[^\/]/}"
+    rootdirref=".${slashes//\///..}"
+
+    relativefile="${pagedir}/${pagestem}.html"
     # Find this page in the table of contents and mark it as selected.
     selectedtoc="${toc/href=\"${relativefile}\"/& class=\"selected\"}"
     # Make references to other pages relative to this one.
-    relativetoc="${selectedtoc//.\//${root_dir}/}"
+    relativetoc="${selectedtoc//.\//${rootdirref}/}"
+
+    headname="$(head -n 1 "${basedir}/manual/${pagedir}/${pagestem}.md")"
+    pagetitle="${headname//\# /}"
 
     pandoc --standalone \
-           --lua-filter "${base_dir}/fix-links.lua" \
+           --lua-filter "${basedir}/fix-links.lua" \
            --variable "title-prefix:Openvas user manual" \
            --variable "pagetitle:${pagetitle}" \
            --variable "mainfont:sansfont" \
@@ -105,48 +108,48 @@ make_html() {
            --variable "toc:true" \
            --variable "table-of-contents:${relativetoc}" \
            --variable "document-css:true" \
-           --css "${root_dir}/${css_path}" \
-           --output "${file}" \
-           -- "${entry}"
+           --css "${rootdirref}/${csspath}" \
+           --output "${basedir}/html/${pagedir}/${pagestem}.html" \
+           -- "${basedir}/manual/${pagedir}/${pagestem}.md"
+
+    print_progress
 }
 
-recursive_html() {
-    local search_dir="$1"
-    local root_dir="$2"
+renderpages() {
+    local sourcedir="$1"
 
-    for entry in "${search_dir}/"*
-    do 
-        # In case of folder iterate through it
-        if [[ -d "${entry}" ]]; then
-            mkdir "${entry/manual/html}"
-            recursive_html "${entry}" "${root_dir}/.."
-        # Else make an entry for the file
-        elif [[ -f "${entry}" ]] && [[ "${entry}" =~ .md$ ]]; then
-            print_progress
-            make_html "${entry}" "${root_dir}"
-        fi
-    done
+    sourcesubdirs="$(find "${sourcedir}" -type d)"
+    mapfile -t subdirs < <(printf '%s' "${sourcesubdirs}")
+    mkdir -p "${subdirs[@]/manual/html}"
+
+    sourcedirpages="$(find "${sourcedir}" -type f -a -name '*.md')"
+    while read -r page; do
+        pagestem="$(basename -- "${page}" .md)"
+
+        relativepage="${page/#"${sourcedir}"/.}"
+        relativepagedir="$(dirname -- "${relativepage}")"
+
+        renderpage "${relativepagedir}" "${pagestem}"
+    done <<<"${sourcedirpages}"
 }
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+basedir="$(pwd -P)"
+sourcedir="${basedir}/manual"
 
 rm -rf html
-mkdir html
-mkdir html/css
-mkdir html/images
+mkdir -p html/{css,images}
 
-base_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")"; pwd -P)
-root_dir="."
-
-cp templates/style.css html/css
-css_path=css/style.css
 cp images/*.svg html/images
+cp templates/style.css html/css
+csspath=css/style.css
 
-search_dir="${base_dir}/manual"
-nfiles="$(find "${search_dir}" -type f -a -name '*.md'| wc -l)"
+nfiles="$(find "${sourcedir}" -type f -a -name '*.md'| wc -l)"
+
 echo "Creating table of contents for html pages..."
 cfiles=0
-toc="$(printtoc "${search_dir}")"
+toc="$(printtoc "${sourcedir}")"
 
-echo "Creating html pages..."
+echo "Rendering html pages..."
 cfiles=0
-recursive_html "${search_dir}" "${root_dir}"
-exit 0
+renderpages "${sourcedir}"
