@@ -15,17 +15,14 @@ print_progress() {
     progress=$((percent * bar_width / 100))
     empty=$((bar_width - progress))
     echo -ne "[" >&2
-    for ((i=0; i<progress; i++))
-    do
+    for ((i=0; i < progress; i++)); do
         echo -ne "▇" >&2
     done
-    for ((i=0; i<empty; i++))
-    do
+    for ((i=0; i < empty; i++)); do
         echo -ne " " >&2
     done
     echo -ne "]$percent%" >&2
-    if ((cfiles == nfiles))
-    then
+    if ((cfiles == nfiles)); then
         echo -ne "\ndone.\n" >&2
     else
         echo -ne "\r" >&2
