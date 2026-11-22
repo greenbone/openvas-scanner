@@ -94,7 +94,7 @@ make_html() {
     local entry="$1"
     local root_dir="$2"
 
-    content=$(pandoc --lua-filter "${base_dir}fix-links.lua" \
+    content=$(pandoc --lua-filter "${base_dir}/fix-links.lua" \
                      -f markdown -t html $entry)
 
     head_name=$(head -n 1 $entry)
@@ -102,9 +102,9 @@ make_html() {
 
     html=$template
     html=${html//\%TITLE\%/${head_name}}
-    html=${html//\%CSS\%/${root_dir}${css_path}}
-    html=${html//\%JS\%/${root_dir}${js_path}}
-    toc_relative=${toc//\%ROOT\%/${root_dir}}
+    html=${html//\%CSS\%/${root_dir}/${css_path}}
+    html=${html//\%JS\%/${root_dir}/${js_path}}
+    toc_relative=${toc//\%ROOT\%/${root_dir}/}
     html=${html//\%TOC\%/${toc_relative}}
     html=${html//\%CONTENT\%/${content}}
     
@@ -124,7 +124,7 @@ recursive_html() {
         # In case of folder iterate through it
         if [[ -d $entry ]]; then
             mkdir "${entry/manual/html}"
-            recursive_html "${entry}" "${root_dir}../"
+            recursive_html "${entry}" "${root_dir}/.."
         # Else make an entry for the file
         elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
             print_progress
@@ -139,18 +139,18 @@ mkdir html/css
 mkdir html/js
 mkdir html/images
 
-base_dir=$( cd "$(dirname "${BASH_SOURCE[0]}")" ; pwd -P )/
+base_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")"; pwd -P)
 template=$(<templates/template.html)
-root_dir=""
+root_dir="."
 
-cp templates/style.css html/css/
+cp templates/style.css html/css
 css_path=css/style.css
-cp templates/script.js html/js/
+cp templates/script.js html/js
 js_path=js/script.js
-cp images/*.svg html/images/
+cp images/*.svg html/images
 
-search_dir="$base_dir"manual
-nfiles="$(find "$search_dir"/ -type f -a -name '*.md'| wc -l)"
+search_dir="$base_dir/manual"
+nfiles="$(find "$search_dir" -type f -a -name '*.md'| wc -l)"
 echo "Creating table of contents for html pages..."
 cfiles=0
 toc="$(printtoc "${search_dir}")"
