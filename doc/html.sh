@@ -42,16 +42,8 @@ printtocentry() {
     title="${header:2}"
     href="${pagesource%.md}.html"
 
-    case "${title}" in
-        *" - "*)
-            echo "Don't use space minus space ( - ) in titles, that will trip up toc expansion" >&2
-            echo "Bailing on $page" >&2
-            exit 65
-            ;;
-    esac
-
     printf '<ul class="collapsible">'
-    printf '<li><a href="%s">%s</a></li>' "${href/#.\//%ROOT%}" "${title}"
+    printf '<li><a href="%s">%s</a></li>' "${href}" "${title}"
 
     if [[ -d "${page}" ]]; then
         printdirtoc "${page}"
@@ -100,12 +92,18 @@ make_html() {
     head_name=$(head -n 1 $entry)
     head_name=${head_name//\# /}
 
+    file="${entry//manual/html}"
+    file="${file//.md/.html}"
+    relativefile="${file/#${base_dir}\/html/.}"
+    # Find this page in the table of contents and mark it as selected.
+    selectedtoc="${toc/href=\"${relativefile}\"/href=\"${relativefile}\" class=\"selected\"}"
+    # Make references to other pages relative to this one.
+    relativetoc="${selectedtoc//.\//${root_dir}/}"
+
     html=$template
     html=${html//\%TITLE\%/${head_name}}
     html=${html//\%CSS\%/${root_dir}/${css_path}}
-    html=${html//\%JS\%/${root_dir}/${js_path}}
-    toc_relative=${toc//\%ROOT\%/${root_dir}/}
-    html=${html//\%TOC\%/${toc_relative}}
+    html=${html//\%TOC\%/${relativetoc}}
     html=${html//\%CONTENT\%/${content}}
     
     file=$entry
@@ -136,7 +134,6 @@ recursive_html() {
 rm -rf html
 mkdir html
 mkdir html/css
-mkdir html/js
 mkdir html/images
 
 base_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")"; pwd -P)
@@ -145,8 +142,6 @@ root_dir="."
 
 cp templates/style.css html/css
 css_path=css/style.css
-cp templates/script.js html/js
-js_path=js/script.js
 cp images/*.svg html/images
 
 search_dir="$base_dir/manual"
