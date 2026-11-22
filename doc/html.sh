@@ -16,11 +16,11 @@ print_progress() {
     progress=$((percent * bar_width / 100))
     empty=$((bar_width - progress))
     echo -ne "["
-    for ((i=0;i<$progress;i++))
+    for ((i=0; i<progress; i++))
     do
         echo -ne "▇"
     done
-    for ((i=0;i<$empty;i++))
+    for ((i=0; i<empty; i++))
     do
         echo -ne " "
     done
