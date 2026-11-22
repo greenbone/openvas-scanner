@@ -129,7 +129,6 @@ recursive_html() {
         # Else make an entry for the file
         elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
             print_progress
-            filename="$(basename -- $entry)"
             make_html
         fi
     done
