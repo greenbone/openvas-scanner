@@ -91,6 +91,9 @@ printtoc() {
 }
 
 make_html() {
+    local entry="$1"
+    local root_dir="$2"
+
     content=$(pandoc --lua-filter "${base_dir}fix-links.lua" \
                      -f markdown -t html $entry)
 
@@ -113,19 +116,19 @@ make_html() {
 }
 
 recursive_html() {
+    local search_dir="$1"
+    local root_dir="$2"
+
     for entry in "$search_dir"/*
     do 
         # In case of folder iterate through it
         if [[ -d $entry ]]; then
             mkdir "${entry/manual/html}"
-            search_dir="$entry"
-            root_dir="$root_dir../"
-            recursive_html
-            root_dir=${root_dir%"../"}
+            recursive_html "${entry}" "${root_dir}../"
         # Else make an entry for the file
         elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
             print_progress
-            make_html
+            make_html "${entry}" "${root_dir}"
         fi
     done
 }
@@ -154,5 +157,5 @@ toc="$(printtoc "${search_dir}")"
 
 echo "Creating html pages..."
 cfiles=0
-recursive_html
+recursive_html "${search_dir}" "${root_dir}"
 exit 0
