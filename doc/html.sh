@@ -12,18 +12,18 @@ print_progress() {
     percent=$((100 * cfiles / nfiles))
     progress=$((percent * bar_width / 100))
     empty=$((bar_width - progress))
-    echo -ne "[" >&2
+    printf "[" >&2
     for ((i=0; i < progress; i++)); do
-        echo -ne "▇" >&2
+        printf "▇" >&2
     done
     for ((i=0; i < empty; i++)); do
-        echo -ne " " >&2
+        printf " " >&2
     done
-    echo -ne "]${percent}%" >&2
+    printf "]%s%%" "${percent}" >&2
     if ((cfiles == nfiles)); then
-        echo -ne "\ndone.\n" >&2
+        printf '\n%s\n' "done." >&2
     else
-        echo -ne "\r" >&2
+        printf '\r' >&2
     fi
 }
 
@@ -146,10 +146,10 @@ csspath=css/style.css
 
 nfiles="$(find "${sourcedir}" -type f -a -name '*.md'| wc -l)"
 
-echo "Creating table of contents for html pages..."
+printf '%s\n' "Creating table of contents for html pages..."
 cfiles=0
 toc="$(printtoc "${sourcedir}")"
 
-echo "Rendering html pages..."
+printf '%s\n' "Rendering html pages..."
 cfiles=0
 renderpages "${sourcedir}"
