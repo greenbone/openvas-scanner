@@ -8,6 +8,7 @@
 shopt -u patsub_replacement
 
 print_progress() {
+    cfiles=$((cfiles + 1))
     # echo -ne "\033[2K"
     terminal_width=$(tput cols)
     bar_width=$((terminal_width - 7))
@@ -76,7 +77,6 @@ recursive_toc() {
             recursive_toc
         # Else make an entry for the file
         elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
-            cfiles=$((cfiles + 1))
             print_progress
             filename="$(basename -- $entry)"
             if [ $filename != index.md ]; then
@@ -128,7 +128,6 @@ recursive_html() {
             root_dir=${root_dir%"../"}
         # Else make an entry for the file
         elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
-            cfiles=$((cfiles + 1))
             print_progress
             filename="$(basename -- $entry)"
             make_html
