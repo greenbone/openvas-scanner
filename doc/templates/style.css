@@ -12,6 +12,10 @@
    variables will result in or simply the output in any file generated
    by html.sh. */
 
+:root {
+    --alternate-bg: gainsboro;
+}
+
 nav#TOC {
     height: 100%;
     width: 20%;
@@ -24,7 +28,7 @@ nav#TOC {
     overflow-y: scroll;
     padding-top: 20px;
     padding-left: 10px;
-    background-color: #dadada;
+    background-color: var(--alternate-bg);
 }
 
 nav#TOC a {
