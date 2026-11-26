@@ -72,3 +72,8 @@ h1, h2 {
 img {
     height: auto;
 }
+
+body .sourceCode, body pre, body pre code {
+    overflow: visible;
+    white-space: pre;
+}
