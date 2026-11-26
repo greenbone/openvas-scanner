@@ -23,8 +23,6 @@ nav#TOC {
     z-index: 1;
     top: 0;
     left: 0;
-    overflow-wrap: normal;
-    overflow-x: hidden;
     overflow-y: scroll;
     padding-top: 20px;
     padding-left: 10px;
