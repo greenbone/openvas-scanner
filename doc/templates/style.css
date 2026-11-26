@@ -78,6 +78,7 @@ img {
 }
 
 body .sourceCode, body pre, body pre code {
+    background-color: var(--alternate-bg);
     overflow: visible;
     white-space: pre;
 }
