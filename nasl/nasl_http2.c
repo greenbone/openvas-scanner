@@ -296,6 +296,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   int handle_id = get_int_var_by_name (lexic, "handle", -1);
   int timeout = get_int_var_by_name (lexic, "timeout", 0);
   struct string response, header_data;
+  CURLcode ret = CURLE_OK;
 
   if (item == NULL || port < 0 || handle_id < 0)
     {
@@ -375,7 +376,6 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   char *ca_cert = handle_table[table_slot]->ca_cert;
   if (ca_cert)
     {
-      CURLcode ret;
       struct curl_blob ca_blob = {(void *) ca_cert, strlen (ca_cert),
                                   CURL_BLOB_COPY};
       curl_easy_setopt (handle, CURLOPT_SSL_VERIFYPEER, 1L);
@@ -457,7 +457,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
       break;
     }
 
-  int ret = CURLE_OK;
+  ret = CURLE_OK;
   if ((ret = curl_easy_perform (handle)) != CURLE_OK)
     {
       g_warning ("%s: Error sending request: %s", __func__,
@@ -469,7 +469,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
     }
 
   size_t total_len = header_data.len + response.len;
-  char *complete_resp = g_malloc0(sizeof(char) * total_len);
+  char *complete_resp = g_malloc0 (sizeof (char) * total_len);
   //  GString *complete_resp = g_string_new (header_data.ptr);
   memcpy (complete_resp, header_data.ptr, header_data.len);
   memcpy (complete_resp + header_data.len, response.ptr, response.len);
@@ -565,22 +565,18 @@ nasl_http2_set_custom_header (lex_ctxt *lexic)
     }
 
   for (table_slot = 0; table_slot < MAX_HANDLES; table_slot++)
-    if (handle_table[table_slot] != NULL
-        && handle_table[table_slot]->handle_id == handle_id)
-      break;
-    else
-      {
-        g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
-        return NULL;
-      }
-
-  custom_header_aux =
+    {
+      if (handle_table[table_slot] != NULL
+          && handle_table[table_slot]->handle_id == handle_id)
+        break;
+      else
+        {
+          g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
+          return NULL;
+        }
+    }
+  handle_table[table_slot]->customheader =
     curl_slist_append (handle_table[table_slot]->customheader, headeritem);
-
-  if (custom_header_aux == NULL)
-    return NULL;
-  curl_slist_free_all (handle_table[table_slot]->customheader);
-  handle_table[table_slot]->customheader = custom_header_aux;
 
   retc = alloc_typed_cell (CONST_INT);
   retc->x.i_val = 0;
