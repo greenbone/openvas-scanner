@@ -102,7 +102,7 @@ This is done without notice and may lead to missing or incomplete results.
 Once redis-server is started, you can issue the following command to see
 everything that happens during the execution.
 
-```sh
+```console
 $ redis-cli -s <path to the redis server socket> MONITOR
 ```
 
