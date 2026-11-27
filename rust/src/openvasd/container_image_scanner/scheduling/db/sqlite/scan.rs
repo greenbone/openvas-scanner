@@ -404,6 +404,7 @@ where
     tx.commit().await?;
     Ok(())
 }
+
 async fn start_scan(pool: &SqlitePool, id: &str) -> Result<(), sqlx::error::Error> {
     fn update_scan_status<'a>(
         id: &'a str,

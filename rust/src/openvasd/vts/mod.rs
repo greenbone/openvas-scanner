@@ -26,7 +26,7 @@ use crate::api::{states::Feed, stream::StreamResult};
 use crate::config::Config;
 pub mod orchestrator;
 pub mod redis;
-use crate::database::sqlite::DataBase;
+use crate::database::sqlite::SqliteDatabase;
 use crate::json_stream;
 use crate::vts::orchestrator::WorkerError;
 
@@ -122,7 +122,7 @@ where
 }
 
 /// Initializes endpoints, spawns background task for feed verification.
-pub async fn init(pool: DataBase, config: &Config) -> (orchestrator::Communicator, Feed) {
+pub async fn init(db: Arc<SqliteDatabase>, config: &Config) -> (orchestrator::Communicator, Feed) {
     let snapshot = Arc::new(std::sync::RwLock::new(FeedState::Unknown));
     match config.scanner.scanner_type {
         ScannerType::Openvas => {
@@ -136,18 +136,18 @@ pub async fn init(pool: DataBase, config: &Config) -> (orchestrator::Communicato
             let socket = get_redis_socket().await;
             let plugins_folder = get_plugins_folder().await;
             let fetcher = redis::RedisPluginHandler::new(socket, plugins_folder);
-            let worker = crate::database::sqlite::vts::FeedSynchronizer::new(pool, config);
+            let worker = crate::database::sqlite::vts::FeedSynchronizer::new(db, config);
             _init(config, fetcher, worker, snapshot).await
         }
         // For OSPD we actually don't need a communicator at all, however as we are facing out OSPD
         // altogether the effort of getting rid of that seems not worth it.
         ScannerType::Openvasd => {
             let fetcher = crate::database::sqlite::vts::SqlPluginStorage::with_plugin_feed(
-                pool.clone(),
+                db.clone(),
                 config.feed.path.clone(),
                 config.feed.signature_check,
             );
-            let worker = crate::database::sqlite::vts::FeedSynchronizer::new(pool, config);
+            let worker = crate::database::sqlite::vts::FeedSynchronizer::new(db, config);
             _init(config, fetcher, worker, snapshot).await
         }
         ScannerType::Lambda => panic!("Invalid Scanner type"),

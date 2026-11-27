@@ -25,7 +25,6 @@ use tokio::{
 
 use crate::{
     config::Config,
-    database::sqlite::DataBase,
     vts::orchestrator::{self, FeedStatusChange},
 };
 
@@ -153,7 +152,7 @@ impl<T> ScanScheduler<T> {
     async fn running_to_failed(&self) -> anyhow::Result<()> {
         let affected = self
             .db
-            .change_scan_state_all(&mut *self.db.conn().await?, "running", "failed")
+            .change_scan_phase_all(&mut *self.db.conn().await?, "running", "failed")
             .await?;
 
         if affected > 0 {
@@ -169,10 +168,10 @@ impl<T> ScanScheduler<T> {
         let mut tx = self.db.tx().await?;
 
         self.db
-            .change_scan_state(&mut tx, id, "stored", "requested")
+            .change_scan_phase(&mut tx, id, "stored", "requested")
             .await?;
         self.db
-            .change_scan_state(&mut tx, id, "stopped", "requested")
+            .change_scan_phase(&mut tx, id, "stopped", "requested")
             .await?;
 
         tx.commit().await?;
@@ -187,7 +186,7 @@ impl<T> ScanScheduler<T> {
     ) -> anyhow::Result<()> {
         let changed = self
             .db
-            .change_scan_state(tx, id, "running", "failed")
+            .change_scan_phase(tx, id, "running", "failed")
             .await?;
 
         if changed {
@@ -243,14 +242,14 @@ where
                 match self.db.get_scan(&mut tx, id.into()).await {
                     Ok(scan) => {
                         self.db
-                            .change_scan_state(&mut tx, id, "requested", "running")
+                            .change_scan_phase(&mut tx, id, "requested", "running")
                             .await?;
                         scans.push((id, scan));
                     }
                     Err(e) => {
                         tracing::warn!(id, "Unable to load scan, setting it to failed: {e:#}");
                         self.db
-                            .change_scan_state(&mut tx, id, "requested", "failed")
+                            .change_scan_phase(&mut tx, id, "requested", "failed")
                             .await?;
                     }
                 }
@@ -281,7 +280,7 @@ where
         for id in failed {
             if let Err(e) = self
                 .db
-                .change_scan_state(&mut conn, id, "running", "failed")
+                .change_scan_phase(&mut conn, id, "running", "failed")
                 .await
             {
                 tracing::warn!(id, %e,
@@ -409,7 +408,7 @@ where
 
         let changed = self
             .db
-            .change_scan_state(&mut tx, id, "running", "stopped")
+            .change_scan_phase(&mut tx, id, "running", "stopped")
             .await?;
         tracing::debug!(changed, id, "Changed scan from running to stopped");
 
@@ -603,7 +602,7 @@ fn openvas_scanner(config: &Config, sudo: bool, redis_url: String) -> openvas::O
 }
 
 pub async fn init(
-    pool: DataBase,
+    db: Arc<SqliteDatabase>,
     config: &Config,
     feed_status: orchestrator::Communicator,
 ) -> anyhow::Result<Sender<Message>> {
@@ -638,11 +637,8 @@ pub async fn init(
                 .url
                 .clone()
                 .map(scannerlib::nasl::utils::ctx::NotusCtx::Address);
-            let storage = ScanStorage::new(
-                pool.clone(),
-                config.feed.path.clone(),
-                config.feed.signature_check,
-            );
+            let storage =
+                ScanStorage::new(db, config.feed.path.clone(), config.feed.signature_check);
             let scanner = OpenvasdScanner::new(storage, loader, executor, notus);
             init_with_scanner(config, scanner, feed_status).await
         }
@@ -661,38 +657,34 @@ pub(crate) mod tests {
     use sqlx::query_scalar;
 
     use super::*;
-    use crate::{
-        database::sqlite::DbGuard,
-        scans::tests::{create_test_env, prepare_scans},
-    };
+    use crate::scans::tests::{create_test_env, prepare_scans};
 
-    async fn setup_test_env()
-    -> anyhow::Result<(ScanScheduler<scanner::TestScanner>, Vec<i64>, DbGuard)> {
+    async fn setup_test_env() -> anyhow::Result<(ScanScheduler<scanner::TestScanner>, Vec<i64>)> {
         setup_test_env_with_scanner(TestScannerBuilder::default()).await
     }
 
     async fn setup_test_env_with_scanner(
         builder: TestScannerBuilder,
-    ) -> anyhow::Result<(ScanScheduler<scanner::TestScanner>, Vec<i64>, DbGuard)> {
+    ) -> anyhow::Result<(ScanScheduler<scanner::TestScanner>, Vec<i64>)> {
         setup_test_env_with_scanner_and_feed_messages(builder, Default::default()).await
     }
 
     async fn setup_test_env_with_scanner_and_feed_messages(
         builder: TestScannerBuilder,
         feed_changes: IsInProgress,
-    ) -> anyhow::Result<(ScanScheduler<scanner::TestScanner>, Vec<i64>, DbGuard)> {
-        let (config, pool, guard) = create_test_env().await?;
+    ) -> anyhow::Result<(ScanScheduler<scanner::TestScanner>, Vec<i64>)> {
+        let (_, db) = create_test_env().await?;
         let scanner = Arc::new(builder.build());
 
         let under_test = ScanScheduler {
-            db: SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd").await?,
+            db: db.clone(),
             scanner,
             max_concurrent_scan: 4,
             feed_sync_in_progress: Arc::new(RwLock::new(feed_changes)),
             lock_file_dir: String::new(),
         };
-        let known_scans = prepare_scans(pool.clone(), &config).await;
-        Ok((under_test, known_scans, guard))
+        let known_scans = prepare_scans(db.clone()).await;
+        Ok((under_test, known_scans))
     }
 
     #[test]
@@ -710,7 +702,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn start_scan() -> anyhow::Result<()> {
-        let (under_test, known_scans, _guard) = setup_test_env().await?;
+        let (under_test, known_scans) = setup_test_env().await?;
 
         for id in known_scans.iter() {
             under_test
@@ -731,7 +723,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn run_scans() -> anyhow::Result<()> {
-        let (under_test, known_scans, _guard) = setup_test_env().await?;
+        let (under_test, known_scans) = setup_test_env().await?;
         for id in known_scans.iter() {
             under_test
                 .on_user_action(&Message::Start(id.to_string()))
@@ -808,8 +800,7 @@ pub(crate) mod tests {
     #[tokio::test]
     // maybe create a function of that so that it can be used within scans testing
     async fn reflect_status_phase_of_scan() -> anyhow::Result<()> {
-        let (under_test, known_scans, _guard) =
-            setup_test_env_with_scanner(scanner_succeeded()).await?;
+        let (under_test, known_scans) = setup_test_env_with_scanner(scanner_succeeded()).await?;
 
         for id in known_scans.iter() {
             under_test
@@ -845,7 +836,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn run_scans_failure() -> anyhow::Result<()> {
-        let (under_test, known_scans, _guard) = setup_test_env_with_scanner(
+        let (under_test, known_scans) = setup_test_env_with_scanner(
             TestScannerBuilder::new()
                 .with_start(|_| Err(scanner::Error::Connection("nada".to_string()))),
         )
@@ -882,7 +873,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn do_not_start_when_scanner_cannot_start_scan() -> anyhow::Result<()> {
-        let (under_test, known_scans, _guard) =
+        let (under_test, known_scans) =
             setup_test_env_with_scanner(TestScannerBuilder::new().with_can_start(|| false)).await?;
 
         for id in known_scans.iter() {
@@ -908,7 +899,7 @@ pub(crate) mod tests {
             need_approval_nasl: true,
             ..Default::default()
         };
-        let (under_test, known_scans, _guard) =
+        let (under_test, known_scans) =
             setup_test_env_with_scanner_and_feed_messages(TestScannerBuilder::new(), iip).await?;
 
         for id in known_scans.iter() {
@@ -953,7 +944,7 @@ pub(crate) mod tests {
             approved_nasl: true,
             ..Default::default()
         };
-        let (under_test, known_scans, _guard) =
+        let (under_test, known_scans) =
             setup_test_env_with_scanner_and_feed_messages(scanner_succeeded(), iip).await?;
 
         let (running, requested) = known_scans.split_first().unwrap();
@@ -1001,7 +992,7 @@ pub(crate) mod tests {
             need_approval_nasl: true,
             ..Default::default()
         };
-        let (mut under_test, known_scans, _guard) =
+        let (mut under_test, known_scans) =
             setup_test_env_with_scanner_and_feed_messages(scanner_succeeded(), iip).await?;
         // on_schedule checks the feed lock file, keep it out of the working directory
         let lock_dir = tempfile::tempdir()?;
@@ -1034,7 +1025,7 @@ pub(crate) mod tests {
         // 1st call: check before picking, 2nd: first scan, after that: no resources
         let calls = Arc::new(AtomicUsize::new(0));
         let c = calls.clone();
-        let (under_test, known_scans, _guard) = setup_test_env_with_scanner(
+        let (under_test, known_scans) = setup_test_env_with_scanner(
             TestScannerBuilder::new().with_can_start(move || c.fetch_add(1, Ordering::SeqCst) < 2),
         )
         .await?;
@@ -1079,7 +1070,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn unloadable_scan_fails_without_blocking_others() -> anyhow::Result<()> {
-        let (under_test, known_scans, _guard) = setup_test_env().await?;
+        let (under_test, known_scans) = setup_test_env().await?;
         for id in &known_scans {
             under_test
                 .on_user_action(&Message::Start(id.to_string()))

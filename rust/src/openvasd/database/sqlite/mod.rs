@@ -21,6 +21,7 @@ use crate::config::{Config, DBLocation, SqliteConfiguration};
 use crate::crypt::{Crypt, Crypter, Encrypted};
 use crate::database::dao::{DAOError, DAOHandler, DBViolation, InfrastructureReason};
 
+pub mod cis;
 pub mod results;
 pub mod scan_storage;
 pub mod scans;
@@ -144,7 +145,7 @@ impl SqliteDatabase {
         &self.pool
     }
 
-    pub(super) async fn encrypt<T>(&self, input: &T) -> anyhow::Result<String>
+    pub async fn encrypt<T>(&self, input: &T) -> anyhow::Result<String>
     where
         T: serde::Serialize,
     {
@@ -152,7 +153,7 @@ impl SqliteDatabase {
         Ok(self.crypter.encrypt(bytes).await?.to_string())
     }
 
-    pub(super) async fn decrypt<T>(&self, input: &str) -> anyhow::Result<T>
+    pub async fn decrypt<T>(&self, input: &str) -> anyhow::Result<T>
     where
         T: for<'de> serde::Deserialize<'de>,
     {
@@ -329,82 +330,70 @@ impl Drop for DbGuard {
 
 #[cfg(test)]
 pub mod tests {
-    use std::str::FromStr;
+    use std::sync::Arc;
 
-    use sqlx::{
-        Sqlite, SqlitePool, migrate::Migrator, pool::PoolOptions, sqlite::SqliteConnectOptions,
-    };
+    use sqlx::migrate::Migrator;
 
     use crate::{
-        config::DBLocation,
-        database::sqlite::{DbGuard, MIGRATOR},
+        config::SqliteConfiguration,
+        database::sqlite::{MIGRATOR, SqliteDatabase},
     };
 
     pub async fn create_test_pool(
         name: &str,
         migrator: &Migrator,
         version: Option<i64>,
-    ) -> (SqlitePool, DbGuard) {
-        if let Some(parent) = DBLocation::InMemory.path(name).unwrap().parent() {
-            std::fs::create_dir_all(parent).expect("expected database directory in shm")
-        }
-
-        let options =
-            SqliteConnectOptions::from_str(&DBLocation::InMemory.sqlite_address(name).unwrap())
-                .unwrap()
-                .create_if_missing(true);
-
-        let pool = PoolOptions::<Sqlite>::new()
-            .connect_with(options)
+    ) -> Arc<SqliteDatabase> {
+        let db = SqliteDatabase::init(&SqliteConfiguration::default(), name)
             .await
-            .expect("inmemory database must be available");
+            .unwrap();
 
         if let Some(version) = version {
             migrator
-                .run_to(version, &pool)
+                .run_to(version, &*db.pool())
                 .await
                 .expect("need migrated database scheme");
         } else {
             migrator
-                .run(&pool)
+                .run(&*db.pool())
                 .await
                 .expect("need migrated database scheme");
         };
 
-        let guard = DbGuard::new(pool.clone());
-        (pool, guard)
+        db
     }
 
-    async fn create_pool_with_version(version: i64) -> (SqlitePool, DbGuard) {
+    async fn create_pool_with_version(version: i64) -> Arc<SqliteDatabase> {
         create_test_pool("openvasd", &super::MIGRATOR, Some(version)).await
     }
 
     #[tokio::test]
     async fn test_migration() {
         // run all but the latest database migration
-        let (pool, _guard) = create_pool_with_version(20261001130000).await;
+        let db = create_pool_with_version(20261001130000).await;
+        let mut conn = db.conn().await.unwrap();
 
         let id = sqlx::query("INSERT INTO client_scan_map (scan_id, client_id) VALUES (?, ?)")
             .bind("scan1")
             .bind("client1")
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap()
             .last_insert_rowid();
 
         sqlx::query("INSERT INTO scans (id, auth_data, status, host_all, host_queued, host_alive, host_dead) VALUES (?, '', 'stored', 0, 0, 0, 0)")
             .bind(id)
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap();
 
         // run the rest of the migrations
-        MIGRATOR.run(&pool).await.unwrap();
+        MIGRATOR.run(&mut *conn).await.unwrap();
 
         let (oid, scan_id, client_id): (i64, String, String) =
             sqlx::query_as("SELECT id, scan_id, client_id FROM scans WHERE id = ?")
                 .bind(id)
-                .fetch_one(&pool)
+                .fetch_one(&mut *conn)
                 .await
                 .unwrap();
 

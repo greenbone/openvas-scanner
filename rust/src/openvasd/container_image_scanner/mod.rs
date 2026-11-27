@@ -4,7 +4,7 @@
 
 pub mod config;
 mod detection;
-mod image;
+pub mod image;
 mod messages;
 mod notus;
 mod scheduling;
@@ -14,11 +14,10 @@ pub use config::Config;
 #[cfg(test)]
 pub(crate) use image::DockerRegistryV2Mock;
 pub(crate) use scannerlib::{ExternalError, PromiseRef, Streamer};
-pub use scheduling::db::scan::DBScan;
 
 use std::sync::Arc;
 
-use crate::{api::states::ScannerBridge, crypt::Crypter};
+use crate::{api::states::ScannerBridge, database::sqlite::SqliteDatabase};
 use scannerlib::notus::Notus;
 use scheduling::Scheduler;
 use sqlx::migrate::Migrator;
@@ -29,15 +28,13 @@ pub async fn init(
     products: Arc<tokio::sync::RwLock<Notus>>,
     config: Config,
 ) -> anyhow::Result<ScannerBridge> {
-    let pool =
-        crate::database::sqlite::create_pool(&config.database, "container-image-scanner").await?;
-    MIGRATOR.run(&pool).await?;
+    let db = SqliteDatabase::init(&config.database, "container-image-scanner").await?;
+    MIGRATOR.run(&*db.pool()).await?;
 
-    let crypter = Arc::new(Crypter::from_config(&config.database, &pool).await?);
-    let scheduler = Scheduler::init(config.into(), crypter.clone(), pool.clone(), products);
+    let scheduler = Scheduler::init(config.into(), db.clone(), products);
     tokio::spawn(scheduler.run());
 
-    Ok(ScannerBridge::new(pool, crypter, None))
+    Ok(ScannerBridge::new(db, None))
 }
 
 #[cfg(test)]
@@ -55,43 +52,33 @@ pub mod scans_utils {
                 db::{DataBase, tests::create_pool},
             },
         },
-        crypt::Crypter,
-        database::sqlite::DbGuard,
     };
     use scannerlib::models;
     use scannerlib::notus::products_loader;
 
     async fn in_memory_scheduler_and_scan(
         config: crate::container_image_scanner::Config,
-    ) -> (Scheduler, ScannerBridge, DbGuard) {
-        let (pool, guard) = create_pool().await;
+    ) -> (Scheduler, ScannerBridge) {
+        let pool = create_pool().await;
         let products_path: &str =
             concat!(env!("CARGO_MANIFEST_DIR"), "/examples/feed/notus/products");
 
-        let crypter = Arc::new(
-            Crypter::from_config(&config.database, &pool)
-                .await
-                .expect("crypter must be available"),
-        );
         let scheduler = Scheduler::init(
             config.into(),
-            crypter.clone(),
             pool.clone(),
             products_loader(products_path, false),
         );
         let scans = ScannerBridge {
-            pool: pool.clone(),
-            crypter,
+            db: pool.clone(),
             scheduler: None,
         };
-        (scheduler, scans, guard)
+        (scheduler, scans)
     }
 
     pub struct Fakes {
         registry: DockerRegistryV2Mock,
         pub entry: ScannerBridge,
         pub scheduler: Scheduler,
-        _guard: DbGuard,
     }
 
     impl Fakes {
@@ -149,13 +136,12 @@ pub mod scans_utils {
 
         pub async fn init_with_config(config: Config) -> Self {
             let registry = DockerRegistryV2Mock::serve_default().await;
-            let (scheduler, entry, guard) = in_memory_scheduler_and_scan(config).await;
+            let (scheduler, entry) = in_memory_scheduler_and_scan(config).await;
 
             Self {
                 registry,
                 entry,
                 scheduler,
-                _guard: guard,
             }
         }
 

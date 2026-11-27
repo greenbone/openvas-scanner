@@ -84,7 +84,7 @@ fn row_to_models_status(
 }
 
 impl super::SqliteDatabase {
-    pub async fn id_to_oid<T>(&self, id: T) -> anyhow::Result<i64>
+    pub async fn id_to_oid<T>(&self, tx: &mut SqliteConnection, id: T) -> anyhow::Result<i64>
     where
         T: Into<ScanIdentifier>,
     {
@@ -100,7 +100,7 @@ impl super::SqliteDatabase {
             }
         };
 
-        query.fetch_one(&self.pool).await.map_err(|e| e.into())
+        query.fetch_one(tx).await.map_err(|e| e.into())
     }
 
     pub async fn oid_to_id(&self, tx: &mut Transaction<'_>, oid: i64) -> anyhow::Result<String> {
@@ -113,7 +113,7 @@ impl super::SqliteDatabase {
 
     pub(super) async fn insert_generic_scan(
         &self,
-        tx: &mut Transaction<'_>,
+        tx: &mut SqliteConnection,
         client_id: &str,
         scan: &models::Scan,
     ) -> anyhow::Result<i64> {
@@ -121,7 +121,7 @@ impl super::SqliteDatabase {
             .bind(&scan.scan_id)
             .bind(client_id)
             .bind(self.encrypt(&scan.target.credentials).await?)
-            .execute(&mut **tx)
+            .execute(&mut *tx)
             .await?
             .last_insert_rowid();
 
@@ -141,7 +141,7 @@ impl super::SqliteDatabase {
         }
 
         insert_values_chunked(
-            &mut **tx,
+            &mut *tx,
             "INSERT INTO preferences (id, key, value)",
             |mut b, pref| {
                 b.push_bind(scan_oid)
@@ -158,7 +158,7 @@ impl super::SqliteDatabase {
 
     pub async fn insert_scan(
         &self,
-        tx: &mut Transaction<'_>,
+        tx: &mut SqliteConnection,
         client_id: &str,
         scan: &models::Scan,
     ) -> anyhow::Result<i64> {
@@ -166,7 +166,7 @@ impl super::SqliteDatabase {
 
         if !scan.vts.is_empty() {
             insert_values_chunked(
-                &mut **tx,
+                &mut *tx,
                 "INSERT OR REPLACE INTO vts (id, vt)",
                 |mut b, vt| {
                     b.push_bind(scan_oid).push_bind(&vt.oid);
@@ -183,7 +183,7 @@ impl super::SqliteDatabase {
                 .collect::<Vec<_>>();
 
             insert_values_chunked(
-                &mut **tx,
+                &mut *tx,
                 "INSERT INTO vt_parameters (id, vt, param_id, param_value)",
                 |mut b, (oid, param_id, param_value)| {
                     b.push_bind(scan_oid)
@@ -198,7 +198,7 @@ impl super::SqliteDatabase {
         }
 
         insert_values_chunked(
-            &mut **tx,
+            &mut *tx,
             "INSERT INTO hosts (id, host)",
             |mut b, host| {
                 b.push_bind(scan_oid).push_bind(host);
@@ -208,7 +208,7 @@ impl super::SqliteDatabase {
         )
         .await?;
         insert_values_chunked(
-            &mut **tx,
+            &mut *tx,
             "INSERT INTO resolved_hosts (id, original_host, resolved_host, kind, scan_status)",
             |mut b, host| {
                 //TODO: check host if ip v4, v6, dns or oci ... for now it doesn't matter.
@@ -238,7 +238,7 @@ impl super::SqliteDatabase {
             .collect::<Vec<_>>();
 
         insert_values_chunked(
-            &mut **tx,
+            &mut *tx,
             "INSERT INTO ports (id, protocol, start, end, alive)",
             |mut b, (protocol, range, alive)| {
                 b.push_bind(scan_oid)
@@ -256,7 +256,7 @@ impl super::SqliteDatabase {
         .await?;
 
         insert_values_chunked(
-            &mut **tx,
+            &mut *tx,
             "INSERT INTO alive_methods (id, method)",
             |mut b, method| {
                 b.push_bind(scan_oid).push_bind(method.as_ref());
@@ -307,7 +307,7 @@ impl super::SqliteDatabase {
             ]
         }
 
-        let scan_oid = self.id_to_oid(id).await?;
+        let scan_oid = self.id_to_oid(&mut *tx, id).await?;
         let scan_row = sqlx::query(
             "SELECT id, scan_id, created_at, start_time, end_time, auth_data FROM scans WHERE id = ?"
             )
@@ -407,6 +407,14 @@ impl super::SqliteDatabase {
         Ok(scan)
     }
 
+    pub async fn delete_scan(&self, tx: &mut SqliteConnection, oid: i64) -> anyhow::Result<()> {
+        sqlx::query("DELETE FROM scans WHERE id = ?")
+            .bind(oid)
+            .execute(&mut *tx)
+            .await?;
+        Ok(())
+    }
+
     pub async fn postpone_scan(&self, tx: &mut SqliteConnection, id: i64) -> anyhow::Result<bool> {
         let affected = sqlx::query(
             "UPDATE scans SET status = 'requested', start_time = NULL WHERE id = ? AND status = 'running'",
@@ -420,7 +428,7 @@ impl super::SqliteDatabase {
         Ok(affected > 0)
     }
 
-    pub async fn change_scan_state(
+    pub async fn change_scan_phase(
         &self,
         tx: &mut SqliteConnection,
         id: i64,
@@ -440,7 +448,7 @@ impl super::SqliteDatabase {
         Ok(affected > 0)
     }
 
-    pub async fn change_scan_state_all(
+    pub async fn change_scan_phase_all(
         &self,
         tx: &mut SqliteConnection,
         from: &str,
