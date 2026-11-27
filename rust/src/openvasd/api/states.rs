@@ -6,13 +6,12 @@
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use crate::api::{error::ApiError, stream::StreamResult};
-use crate::container_image_scanner::DBScan;
-use crate::database::dao::{DAOError, Execute, Fetch, RetryExec, StreamFetch};
+// use crate::container_image_scanner::DBScan;
+use crate::database::dao::{Fetch, StreamFetch};
+use crate::database::sqlite::SqliteDatabase;
 use crate::database::sqlite::results::DBResults;
-use crate::database::sqlite::scans::ScanDB;
 use crate::scans::scheduling::{self, Message};
 use crate::vts::PluginFetcher;
-use crate::{crypt::Crypter, database::sqlite::DataBase};
 
 use futures::{StreamExt, TryStreamExt};
 use scannerlib::models::{self, FeedState, Phase, VTData};
@@ -75,21 +74,15 @@ impl Feed {
 /// Unified bridge between the API and either the container image scanner or normal scanner.
 #[derive(Clone)]
 pub struct ScannerBridge {
-    /// Crypter used to encrypt credentials.
-    pub crypter: Arc<Crypter>,
     /// Database to save scan data into.
-    pub pool: DataBase,
+    pub db: Arc<SqliteDatabase>,
     /// Scheduler to start or stop scans. Not used by the container image scanner.
     pub scheduler: Option<Sender<Message>>,
 }
 
 impl ScannerBridge {
-    pub fn new(pool: DataBase, crypter: Arc<Crypter>, scheduler: Option<Sender<Message>>) -> Self {
-        Self {
-            crypter,
-            pool,
-            scheduler,
-        }
+    pub fn new(db: Arc<SqliteDatabase>, scheduler: Option<Sender<Message>>) -> Self {
+        Self { db, scheduler }
     }
 
     /// Returns whether the bridge is towards a scanner or container image scanner
@@ -98,45 +91,59 @@ impl ScannerBridge {
     }
 
     /// Posts a given scan without starting it.
-    pub async fn post_scan(&self, client_id: &str, scan: &models::Scan) -> Result<(), DAOError> {
-        if self.is_container_image_scanner() {
-            DBScan::new(&self.pool, (self.crypter.as_ref(), client_id, scan))
-                .exec()
-                .await
+    pub async fn post_scan(&self, client_id: &str, scan: &models::Scan) -> anyhow::Result<i64> {
+        let mut tx = self.db.tx().await?;
+        let id = if self.is_container_image_scanner() {
+            self.db.insert_scan(&mut tx, client_id, scan).await
         } else {
-            ScanDB::new(&self.pool, (self.crypter.as_ref(), client_id, scan))
-                .exec()
-                .await
-                .map(|_| ())
-        }
+            unimplemented!();
+            // ScanDB::new(&self.pool, (self.crypter.as_ref(), client_id, scan))
+            //     .exec()
+            //     .await
+            //     .map(|_| ())
+            Ok(1)
+        };
+        tx.commit().await?;
+        id
     }
 
     /// Gets all scans owned by the `client_id` and returns a streamed list of their ids.
     pub async fn get_scans(&self, client_id: String) -> StreamResult<String, ApiError> {
-        Box::pin(
-            if self.is_container_image_scanner() {
-                DBScan::new(&self.pool, client_id).stream_fetch()
-            } else {
-                ScanDB::new(&self.pool, client_id).stream_fetch()
-            }
-            .map_err(|e| e.into()),
-        )
+        unimplemented!();
+        // Box::pin(
+        //     if self.is_container_image_scanner() {
+        //         DBScan::new(&self.pool, client_id).stream_fetch()
+        //     } else {
+        //         ScanDB::new(&self.pool, client_id).stream_fetch()
+        //     }
+        //     .map_err(|e| e.into()),
+        // )
     }
 
     /// Gets a scan with a given `scan_id` owned by the client with the given `client_id`.
     pub async fn get_scan(&self, client_id: &str, scan_id: &str) -> Result<models::Scan, ApiError> {
-        let id = self.get_scan_id(client_id, scan_id).await?;
+        let mut r_tx = self.db.pool().begin().await.unwrap();
 
-        if self.is_container_image_scanner() {
-            DBScan::new(&self.pool, (self.crypter.as_ref(), id))
-                .fetch()
+        let scan = if self.is_container_image_scanner() {
+            self.db
+                .get_scan(
+                    &mut r_tx,
+                    (client_id.to_string(), scan_id.to_string()).into(),
+                )
                 .await
+                .unwrap()
         } else {
-            ScanDB::new(&self.pool, (self.crypter.as_ref(), id))
-                .fetch()
+            self.db
+                .get_cis_scan(
+                    &mut r_tx,
+                    (client_id.to_string(), scan_id.to_string()).into(),
+                )
                 .await
-        }
-        .map_err(|e| e.into())
+                .unwrap()
+        };
+        r_tx.commit().await.unwrap();
+
+        Ok(scan)
     }
 
     /// Gets the current status of a scan with a given `scan_id`.
@@ -145,31 +152,36 @@ impl ScannerBridge {
         client_id: &str,
         scan_id: &str,
     ) -> Result<models::Status, ApiError> {
-        let id = self.get_scan_id(client_id, scan_id).await?;
-
-        if self.is_container_image_scanner() {
-            DBScan::new(&self.pool, id.to_string()).fetch().await
-        } else {
-            ScanDB::new(&self.pool, id).fetch().await
-        }
-        .map_err(|e| e.into())
+        let mut conn = self.db.conn().await.unwrap();
+        let oid = self
+            .db
+            .id_to_oid(&mut conn, (client_id.to_string(), scan_id.to_string()))
+            .await
+            .unwrap();
+        let status = self.db.scan_get_status(&mut conn, oid).await.unwrap();
+        Ok(status)
     }
 
     /// Deletes the scan with the given `scan_id` if it is not currently running.
     pub async fn delete_scan(&self, client_id: &str, scan_id: &str) -> Result<(), ApiError> {
-        let id = self.get_scan_id(client_id, scan_id).await?.to_string();
-        let status = self.get_scan_status(client_id, scan_id).await?;
+        let mut tx = self.db.tx().await.unwrap();
+        let oid = self
+            .db
+            .id_to_oid(&mut tx, (client_id.to_string(), scan_id.to_string()))
+            .await
+            .unwrap();
 
-        if !status.is_running() {
-            if self.is_container_image_scanner() {
-                DBScan::new(&self.pool, id).retry_exec().await?;
-            } else {
-                ScanDB::new(&self.pool, id).exec().await?;
-            }
+        let status = self.db.scan_get_status(&mut tx, oid).await.unwrap();
+
+        let res = if !status.is_running() {
+            self.db.delete_scan(&mut tx, oid).await.unwrap();
             Ok(())
         } else {
             Err(ApiError::ScanRunning)
-        }
+        };
+
+        tx.commit().await.unwrap();
+        res
     }
 
     /// Schedules a scan to either stop or start.
@@ -179,8 +191,14 @@ impl ScannerBridge {
         scan_id: &str,
         action: models::Action,
     ) -> Result<(), ApiError> {
-        let id = self.get_scan_id(client_id, scan_id).await?.to_string();
-        let status = self.get_scan_status(client_id, scan_id).await?;
+        let mut tx = self.db.tx().await.unwrap();
+
+        let oid = self
+            .db
+            .id_to_oid(&mut tx, (client_id.to_string(), scan_id.to_string()))
+            .await
+            .unwrap();
+        let status = self.db.scan_get_status(&mut tx, oid).await.unwrap();
 
         let msg = match action {
             models::Action::Start => match status.status {
@@ -188,13 +206,17 @@ impl ScannerBridge {
                 Phase::Requested => Err("scan is already requested"),
                 Phase::Running => Err("scan is already running"),
                 Phase::Failed => Err("scan is already failed"),
-                Phase::Stored | Phase::Stopped => Ok(scheduling::Message::Start(id.clone())),
+                Phase::Stored | Phase::Stopped => {
+                    Ok(scheduling::Message::Start(scan_id.to_string()))
+                }
             },
             models::Action::Stop => match status.status {
                 Phase::Succeeded => Err("scan is already completed"),
                 Phase::Failed => Err("scan is already failed"),
                 Phase::Stored | Phase::Stopped => Err("scan is not running"),
-                Phase::Requested | Phase::Running => Ok(scheduling::Message::Stop(id.clone())),
+                Phase::Requested | Phase::Running => {
+                    Ok(scheduling::Message::Stop(scan_id.to_string()))
+                }
             },
         };
 
@@ -203,10 +225,11 @@ impl ScannerBridge {
                 if let Some(ref scheduler) = self.scheduler {
                     scheduler.send(msg).await.map_err(|e| e.into())
                 } else {
-                    DBScan::new(&self.pool, (id, action))
-                        .retry_exec()
-                        .await
-                        .map_err(|e| e.into())
+                    unimplemented!();
+                    // DBScan::new(&self.pool, (id, action))
+                    //     .retry_exec()
+                    //     .await
+                    //     .map_err(|e| e.into())
                 }
             }
             Err(e) => {
@@ -223,12 +246,13 @@ impl ScannerBridge {
         scan_id: &str,
         result_id: usize,
     ) -> Result<models::Result, ApiError> {
-        let id = self.get_scan_id(client_id, scan_id).await?.to_string();
+        unimplemented!()
+        // let id = self.get_scan_id(client_id, scan_id).await?.to_string();
 
-        DBResults::new(&self.pool, (id, result_id))
-            .fetch()
-            .await
-            .map_err(|e| e.into())
+        // DBResults::new(&self.pool, (id, result_id))
+        //     .fetch()
+        //     .await
+        //     .map_err(|e| e.into())
     }
 
     /// Gets all results of a given scan.
@@ -241,21 +265,12 @@ impl ScannerBridge {
         start: Option<usize>,
         end: Option<usize>,
     ) -> Result<StreamResult<models::Result, ApiError>, ApiError> {
-        let id = self.get_scan_id(client_id, scan_id).await?.to_string();
+        unimplemented!()
+        // let id = self.get_scan_id(client_id, scan_id).await?.to_string();
 
-        let results = DBResults::new(&self.pool, (id, start, end))
-            .stream_fetch()
-            .map_err(|e| e.into());
-        Ok(Box::pin(results))
-    }
-
-    /// Helper function to resolve a `client_id` and `scan_id` to the scans internal id.
-    pub async fn get_scan_id(&self, client_id: &str, scan_id: &str) -> Result<i64, ApiError> {
-        Ok(ScanDB::new(&self.pool, (client_id, scan_id))
-            .fetch()
-            .await?
-            .ok_or(DAOError::NotFound)?
-            .parse::<i64>()
-            .expect("failed to parse ID as numeric"))
+        // let results = DBResults::new(&self.pool, (id, start, end))
+        //     .stream_fetch()
+        //     .map_err(|e| e.into());
+        // Ok(Box::pin(results))
     }
 }

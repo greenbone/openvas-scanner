@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH x11vnc-openssl-exception
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use crate::database::sqlite::SqliteDatabase;
 use crate::database::sqlite::insert_values_chunked;
 use crate::vts::FeedHashes;
 use crate::vts::Plugin;
@@ -16,7 +18,6 @@ use scannerlib::storage::Retriever;
 use scannerlib::storage::error::StorageError;
 use scannerlib::storage::items::nvt::{FileName, Oid};
 use sqlx::Row;
-use sqlx::SqlitePool;
 use sqlx::query;
 use sqlx::sqlite::SqliteRow;
 
@@ -30,16 +31,16 @@ use crate::vts::orchestrator;
 use crate::vts::orchestrator::WorkerError;
 
 pub struct FeedSynchronizer {
-    pool: SqlitePool,
+    db: Arc<SqliteDatabase>,
     plugin_feed: PathBuf,
     advisory_feed: PathBuf,
     signature_check: bool,
     plugin_storer: SqlPluginStorage,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SqlPluginStorage {
-    pool: SqlitePool,
+    db: Arc<SqliteDatabase>,
     // Feed path necessary for checking the file mtime when signature is enabled
     feed_root: PathBuf,
     // Mtime is stored and later checked only if signature check is enabled.
@@ -47,9 +48,13 @@ pub struct SqlPluginStorage {
 }
 
 impl SqlPluginStorage {
-    pub fn with_plugin_feed(pool: SqlitePool, feed_root: PathBuf, signature_check: bool) -> Self {
+    pub fn with_plugin_feed(
+        db: Arc<SqliteDatabase>,
+        feed_root: PathBuf,
+        signature_check: bool,
+    ) -> Self {
         SqlPluginStorage {
-            pool,
+            db,
             feed_root,
             signature_check,
         }
@@ -59,14 +64,14 @@ impl SqlPluginStorage {
 impl PluginFetcher for SqlPluginStorage {
     fn get_oids(&self) -> StreamResult<String, WorkerError> {
         let result = query("SELECT oid FROM plugins where oid NOT LIKE '%inc' ORDER BY oid")
-            .fetch(&self.pool)
+            .fetch(&*self.db.pool())
             .map(|row| row.map(|e| e.get("oid")).map_err(WorkerError::Cache));
         Box::pin(result)
     }
 
     fn get_vts(&self) -> StreamResult<scannerlib::models::VTData, WorkerError> {
         let result = query("SELECT feed_type, json_blob FROM plugins WHERE oid NOT LIKE '%inc'")
-            .fetch(&self.pool)
+            .fetch(&*self.db.pool())
             .map(|row| {
                 let r = row
                     .map(|x| match x.get("feed_type") {
@@ -92,7 +97,7 @@ impl PluginFetcher for SqlPluginStorage {
 impl PluginStorer for SqlPluginStorage {
     async fn prepare_feed(&self, hash: &FeedHash) -> Result<(), WorkerError> {
         let pending = crate::vts::pending_hash(hash);
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.db.tx().await.unwrap();
         query(
             "INSERT INTO feed (hash, path, type) VALUES (?, ?, ?)
          ON CONFLICT(type) DO UPDATE SET hash = excluded.hash, path = excluded.path",
@@ -129,7 +134,7 @@ impl PluginStorer for SqlPluginStorage {
             })
             .collect::<Result<Vec<_>, WorkerError>>()?;
 
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.db.tx().await.unwrap();
         insert_values_chunked(
             &mut *tx,
             "INSERT INTO plugins (oid, json_blob, feed_type, hashsum, mtime) ",
@@ -157,7 +162,7 @@ impl PluginStorer for SqlPluginStorage {
         .bind(&hash.hash)
         .bind(path)
         .bind(hash.typus.as_ref())
-        .execute(&self.pool)
+        .execute(&*self.db.pool())
         .await?;
         Ok(())
     }
@@ -173,7 +178,7 @@ impl SqlPluginStorage {
         let row =
             query("SELECT mtime FROM plugins WHERE json_extract(json_blob, '$.filename') = ?")
                 .bind(filename)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&*self.db.pool())
                 .await
                 .map_err(|e| MtimeCheckError::Io(filename.to_string(), e.to_string()))?;
 
@@ -218,7 +223,7 @@ impl Retriever<Oid> for SqlPluginStorage {
     async fn retrieve(&self, key: &Oid) -> Result<Option<Self::Item>, StorageError> {
         let row = query("SELECT feed_type, json_blob FROM plugins WHERE oid = ?")
             .bind(&key.0)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&*self.db.pool())
             .await
             .map_err(|e| StorageError::Dirty(e.to_string()))?;
         row.as_ref()
@@ -236,7 +241,7 @@ impl Retriever<FileName> for SqlPluginStorage {
             "SELECT feed_type, json_blob FROM plugins WHERE json_extract(json_blob, '$.filename') = ?",
         )
         .bind(&key.0)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&*self.db.pool())
         .await
         .map_err(|e| StorageError::Dirty(e.to_string()))?;
         row.as_ref()
@@ -250,7 +255,7 @@ impl orchestrator::Worker for FeedSynchronizer {
     async fn cached_hashes(&self) -> Result<Option<FeedHashes>, orchestrator::WorkerError> {
         let mut fetched =
             query("SELECT hash FROM feed WHERE type = 'nasl' OR type = 'advisories' ORDER BY type")
-                .fetch(&self.pool);
+                .fetch(&*self.db.pool());
         let transform = |x: Option<Result<SqliteRow, sqlx::error::Error>>| {
             if let Some(Ok(x)) = x {
                 Some(x.get::<String, _>("hash"))
@@ -300,14 +305,14 @@ impl orchestrator::Worker for FeedSynchronizer {
 }
 
 impl FeedSynchronizer {
-    pub fn new(pool: SqlitePool, config: &Config) -> Self {
+    pub fn new(db: Arc<SqliteDatabase>, config: &Config) -> Self {
         Self {
-            pool: pool.clone(),
+            db: db.clone(),
             plugin_feed: config.feed.path.clone(),
             advisory_feed: config.notus.advisories_path.clone(),
             signature_check: config.feed.signature_check,
             plugin_storer: SqlPluginStorage {
-                pool,
+                db,
                 feed_root: config.feed.path.clone(),
                 signature_check: config.feed.signature_check,
             },
@@ -320,10 +325,7 @@ mod tests {
 
     use std::sync::{Arc, RwLock};
 
-    use crate::{
-        api::{error::ApiError, states::Feed},
-        database::sqlite::DbGuard,
-    };
+    use crate::api::{error::ApiError, states::Feed};
     use scannerlib::models::FeedState;
 
     use futures_util::StreamExt;
@@ -332,17 +334,17 @@ mod tests {
 
     use super::*;
 
-    impl From<SqlitePool> for SqlPluginStorage {
-        fn from(value: SqlitePool) -> Self {
+    impl From<Arc<SqliteDatabase>> for SqlPluginStorage {
+        fn from(value: Arc<SqliteDatabase>) -> Self {
             SqlPluginStorage {
-                pool: value,
+                db: value,
                 feed_root: PathBuf::new(),
                 signature_check: false,
             }
         }
     }
 
-    async fn create_pool() -> anyhow::Result<(Config, SqlitePool, DbGuard)> {
+    async fn create_pool() -> anyhow::Result<(Config, Arc<SqliteDatabase>)> {
         let nasl = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/feed/nasl").into();
         let notus = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -364,19 +366,18 @@ mod tests {
             notus,
             ..Default::default()
         };
-        let pool = sqlite::init(&config).await?;
-        let guard = DbGuard::new(pool.clone());
+        let db = sqlite::SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd").await?;
 
-        Ok((config, pool, guard))
+        Ok((config, db))
     }
 
     #[tokio::test]
     async fn get_oids() -> anyhow::Result<()> {
-        let (config, pool, _guard) = create_pool().await?;
+        let (config, db) = create_pool().await?;
         let feed_state = Arc::new(RwLock::new(FeedState::default()));
 
-        let synchronizer = FeedSynchronizer::new(pool.clone(), &config);
-        let feed = Feed::new(SqlPluginStorage::from(pool.clone()), feed_state.clone());
+        let synchronizer = FeedSynchronizer::new(db.clone(), &config);
+        let feed = Feed::new(SqlPluginStorage::from(db.clone()), feed_state.clone());
 
         assert!(matches!(feed.get_oids(), Err(ApiError::FeedNotSynced)));
 
@@ -402,28 +403,31 @@ mod tests {
     #[tokio::test]
     async fn resync_replaces_plugins() -> anyhow::Result<()> {
         use orchestrator::Worker;
-        let (config, pool, _guard) = create_pool().await?;
-        let synchronizer = FeedSynchronizer::new(pool.clone(), &config);
-        let count = || async {
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM plugins")
-                .fetch_one(&pool)
-                .await
-        };
+        let (config, db) = create_pool().await?;
+        let synchronizer = FeedSynchronizer::new(db.clone(), &config);
+        let mut conn = db.conn().await?;
 
         synchronizer
             .update_feed(FeedType::NASL, "first".into())
             .await?;
-        let first = count().await?;
+
+        let first = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM plugins")
+            .fetch_one(&mut *conn)
+            .await?;
         assert!(first > 0);
 
         // must not fail with a UNIQUE violation and must not duplicate anything
         synchronizer
             .update_feed(FeedType::NASL, "second".into())
             .await?;
-        assert_eq!(count().await?, first);
+
+        let second = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM plugins")
+            .fetch_one(&mut *conn)
+            .await?;
+        assert_eq!(second, first);
 
         let hash: String = sqlx::query_scalar("SELECT hash FROM feed WHERE type = 'nasl'")
-            .fetch_one(&pool)
+            .fetch_one(&mut *conn)
             .await?;
         assert_eq!(hash, "second");
         Ok(())

@@ -123,7 +123,7 @@ async fn post_scans(
         scan.scan_id = uuid::Uuid::new_v4().into();
     }
 
-    scanner.post_scan(&client_id, &scan).await?;
+    scanner.post_scan(&client_id, &scan).await.unwrap();
     Ok((StatusCode::CREATED, Json(scan.scan_id.clone())).into_response())
 }
 

@@ -5,19 +5,18 @@
 use std::sync::Arc;
 
 use crate::api::states::ScannerBridge;
-use crate::database::sqlite::DataBase;
+use crate::database::sqlite::SqliteDatabase;
 
-use crate::{config::Config, crypt::Crypter, vts::orchestrator};
+use crate::{config::Config, vts::orchestrator};
 pub(crate) mod scheduling;
 
 pub async fn init(
-    pool: DataBase,
+    db: Arc<SqliteDatabase>,
     config: &Config,
     feed_status: orchestrator::Communicator,
 ) -> anyhow::Result<ScannerBridge> {
-    let crypter = Arc::new(Crypter::from_config(&config.storage.to_sqlite_cfg(), &pool).await?);
-    let scheduler = scheduling::init(pool.clone(), config, feed_status).await?;
-    Ok(ScannerBridge::new(pool, crypter, Some(scheduler)))
+    let scheduler = scheduling::init(db.clone(), config, feed_status).await?;
+    Ok(ScannerBridge::new(db, Some(scheduler)))
 }
 
 #[cfg(test)]
@@ -34,18 +33,16 @@ pub mod tests {
         ScanPreference, Service,
     };
     use scannerlib::{scanner, utils::scanner_types::ScannerType};
-    use sqlx::{SqlitePool, query_scalar};
+    use sqlx::query_scalar;
     use tower::ServiceExt;
 
     use crate::api::{error::ApiError, routes};
     use crate::config::Config;
-    use crate::database::sqlite::DbGuard;
-    use crate::database::{dao::Execute, sqlite, sqlite::scans::ScanDB};
 
-    async fn init(pool: SqlitePool, config: &Config) -> anyhow::Result<ScannerBridge> {
+    async fn init(db: Arc<SqliteDatabase>, config: &Config) -> anyhow::Result<ScannerBridge> {
         let ignored = Default::default();
 
-        super::init(pool, config, ignored).await
+        super::init(db, config, ignored).await
     }
 
     fn generate_hosts() -> Vec<Vec<String>> {
@@ -262,7 +259,7 @@ pub mod tests {
         results
     }
 
-    pub async fn create_test_env() -> anyhow::Result<(Config, SqlitePool, DbGuard)> {
+    pub async fn create_test_env() -> anyhow::Result<(Config, Arc<SqliteDatabase>)> {
         let nasl = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/feed/nasl").into();
         let advisories_path = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -298,34 +295,30 @@ pub mod tests {
             ..Default::default()
         };
 
-        let pool = sqlite::init(&config).await?;
-        let guard = DbGuard::new(pool.clone());
-        Ok((config, pool, guard))
+        let db = SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd").await?;
+        Ok((config, db))
     }
 
-    pub async fn prepare_scans(pool: SqlitePool, config: &Config) -> Vec<i64> {
+    pub async fn prepare_scans(db: Arc<SqliteDatabase>) -> Vec<i64> {
         let client_id = "moep".to_string();
         let scans = generate_scan();
-        let crypter = Crypter::from_config(&config.storage.to_sqlite_cfg(), &pool)
+        let mut tx = db.tx().await.unwrap();
+        for scan in scans {
+            db.insert_scan(&mut tx, &client_id, &scan).await.unwrap();
+        }
+        let scans = query_scalar("SELECT id FROM scans")
+            .fetch_all(&mut *tx)
             .await
             .unwrap();
-        for scan in scans {
-            ScanDB::new(&pool, (&crypter, &client_id as &str, &scan))
-                .exec()
-                .await
-                .unwrap();
-        }
-        query_scalar("SELECT id FROM scans")
-            .fetch_all(&pool)
-            .await
-            .unwrap()
+        tx.commit().await.unwrap();
+        scans
     }
 
     #[tokio::test]
     async fn post_scan() -> anyhow::Result<()> {
-        let (config, pool, _guard) = create_test_env().await?;
+        let (config, db) = create_test_env().await?;
 
-        let undertest = init(pool, &config).await?;
+        let undertest = init(db, &config).await?;
         let client_id = "moep".to_string();
         for scan in generate_scan() {
             undertest.post_scan(&client_id, &scan).await?;
@@ -336,8 +329,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn post_scan_duplicate_id() -> anyhow::Result<()> {
-        let (config, pool, _guard) = create_test_env().await?;
-        let undertest = init(pool, &config).await?;
+        let (config, db) = create_test_env().await?;
+        let undertest = init(db, &config).await?;
         let client_id = "moep".to_string();
         let scans = generate_scan();
         assert!(!scans.is_empty());
@@ -358,8 +351,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn map_id() -> anyhow::Result<()> {
-        let (config, pool, _guard) = create_test_env().await?;
-        let undertest = init(pool, &config).await?;
+        let (config, db) = create_test_env().await?;
+        let undertest = init(db, &config).await?;
         let client_id = "moep".to_string();
         let scans = generate_scan();
         assert!(!scans.is_empty());
@@ -376,8 +369,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn get_scan_id() -> anyhow::Result<()> {
-        let (config, pool, _guard) = create_test_env().await?;
-        let undertest = init(pool, &config).await?;
+        let (config, db) = create_test_env().await?;
+        let undertest = init(db, &config).await?;
         let client_id = "moep".to_string();
         let scans = generate_scan();
         assert!(!scans.is_empty());
@@ -398,8 +391,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn get_scans_preferences() -> anyhow::Result<()> {
-        let (config, pool, _guard) = create_test_env().await?;
-        let undertest = init(pool, &config).await?;
+        let (config, db) = create_test_env().await?;
+        let undertest = init(db, &config).await?;
 
         let router = routes::scans::router(
             undertest,
@@ -424,9 +417,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn get_scan_id_status() -> anyhow::Result<()> {
-        let (config, pool, _guard) = create_test_env().await?;
+        let (config, db) = create_test_env().await?;
 
-        let crypter = Arc::new(Crypter::from_config(&config.storage.to_sqlite_cfg(), &pool).await?);
         let (_, _, communicator) = orchestrator::Communicator::init();
         let scheduler = scheduling::init_with_scanner(
             &config,
@@ -436,8 +428,7 @@ pub mod tests {
         .await?;
 
         let undertest = super::ScannerBridge {
-            pool,
-            crypter,
+            db,
             scheduler: Some(scheduler),
         };
 
@@ -523,8 +514,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn get_scans() -> anyhow::Result<()> {
-        let (config, pool, _guard) = create_test_env().await?;
-        let undertest = init(pool, &config).await?;
+        let (config, db) = create_test_env().await?;
+        let undertest = init(db, &config).await?;
         let client_id = "moep".to_string();
         let scans = generate_scan();
         for scan in generate_scan() {

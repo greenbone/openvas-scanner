@@ -41,43 +41,45 @@ impl<'o, T> DAOHandler<&'o DataBase, T> for DB<'o, T> {
 
 #[cfg(test)]
 pub mod tests {
+    use std::sync::Arc;
+
     use scannerlib::models::{self, Phase};
-    use sqlx::{SqlitePool, query, query_as, query_scalar};
+    use sqlx::{query, query_as, query_scalar};
 
     use crate::{
-        config::SqliteConfiguration,
         container_image_scanner::{MIGRATOR, scheduling::db::scan::DBScan},
-        crypt::{Crypt, Crypter, Encrypted},
+        crypt::{Crypt, Encrypted},
         database::{
             dao::RetryExec,
-            sqlite::{DbGuard, tests::create_test_pool},
+            sqlite::{SqliteDatabase, tests::create_test_pool},
         },
     };
 
-    pub async fn create_pool() -> (SqlitePool, DbGuard) {
+    pub async fn create_pool() -> Arc<SqliteDatabase> {
         create_test_pool("container-image-scanner", &MIGRATOR, None).await
     }
 
-    pub async fn create_pool_with_version(version: i64) -> (SqlitePool, DbGuard) {
+    pub async fn create_pool_with_version(version: i64) -> Arc<SqliteDatabase> {
         create_test_pool("container-image-scanner", &MIGRATOR, Some(version)).await
     }
 
     #[tokio::test]
     async fn test_migration() {
         // run all but the latest database migration
-        let (pool, _guard) = create_pool_with_version(20260227095952).await;
+        let pool = create_pool_with_version(20260227095952).await;
+        let mut conn = pool.conn().await.unwrap();
 
         let id = query("INSERT INTO client_scan_map (scan_id, client_id) VALUES (?, ?)")
             .bind("scan1")
             .bind("client1")
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap()
             .last_insert_rowid();
 
         query("INSERT INTO scans (id, status, host_all, host_queued, host_alive, host_dead) VALUES (?, 'stored', 0, 0, 0, 0)")
             .bind(id)
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap();
 
@@ -85,20 +87,17 @@ pub mod tests {
             .bind(id)
             .bind("user")
             .bind("pass")
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap();
 
         // run the rest of the migrations
-        MIGRATOR.run(&pool).await.unwrap();
-        let crypter = Crypter::from_config(&SqliteConfiguration::default(), &pool)
-            .await
-            .unwrap();
+        MIGRATOR.run(&mut *conn).await.unwrap();
 
         let (oid, scan_id, client_id, auth_data): (i64, String, String, String) =
             query_as("SELECT id, scan_id, client_id, auth_data FROM scans WHERE id = ?")
                 .bind(id)
-                .fetch_one(&pool)
+                .fetch_one(&mut *conn)
                 .await
                 .unwrap();
 
@@ -127,18 +126,20 @@ pub mod tests {
 
     #[tokio::test]
     async fn status_failed() {
-        let (pool, _guard) = create_pool().await;
+        let db = create_pool().await;
+        let mut conn = db.conn().await.unwrap();
 
         let scan_id = "itsamemario";
         let client_id = "Roehrich";
         let id = query("INSERT INTO scans(scan_id, client_id, status, auth_data, host_all, host_queued, host_alive, host_dead) VALUES (?, ?, 'running', '', 3, 0, 2, 1)")
             .bind(scan_id)
             .bind(client_id)
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap()
             .last_insert_rowid();
 
+        // TODO: replace
         DBScan::new(&pool, Phase::Succeeded)
             .retry_exec()
             .await
@@ -146,7 +147,7 @@ pub mod tests {
 
         let status: String = query_scalar("SELECT status FROM scans WHERE id = ?")
             .bind(id)
-            .fetch_one(&pool)
+            .fetch_one(&mut *conn)
             .await
             .unwrap();
         assert_eq!(&status, "failed");
