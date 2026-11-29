@@ -1,4 +1,4 @@
-# "unsafe" Functions
+# Unsafe functions
 
 ## GENERAL
 
