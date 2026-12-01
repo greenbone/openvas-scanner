@@ -80,7 +80,7 @@ where
         Box::pin(async move {
             let (crypter, max_scanning, batch_size) = self.input;
 
-            let mut tx = self.pool.begin().await?;
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let scan_limit = match max_scanning {
                 0 => -1,
                 max => {
