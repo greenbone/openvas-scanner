@@ -287,6 +287,18 @@ async fn get_vts_test(
         .body::<Vec<String>>()
         .snapshot_if(write_snapshots, "body");
 
+    // Include files are retained as synthetic records for feed integrity, but
+    // the OID-only API must list only public VTs, including NASL and advisories.
+    assert!(body.iter().all(|oid| !oid.ends_with(".inc")));
+    assert!(
+        body.iter()
+            .any(|oid| !oid.starts_with("1.3.6.1.4.1.25623.1.1."))
+    );
+    assert!(
+        body.iter()
+            .any(|oid| oid.starts_with("1.3.6.1.4.1.25623.1.1."))
+    );
+
     check_head_endpoints(t, false).await;
     body
 }
@@ -312,7 +324,7 @@ async fn get_cis_vts() {
 }
 
 impl Snapshottable for models::Status {
-    fn redactions() -> Vec<String> {
+    fn redactions(&self) -> Vec<String> {
         vec![".start_time".into(), ".end_time".into()]
     }
 }
@@ -322,8 +334,19 @@ impl Snapshottable for Vec<models::Result> {
         self.sort_by_key(|result| result.oid.clone());
     }
 
-    fn redactions() -> Vec<String> {
-        vec!["[].id".into()]
+    fn redactions(&self) -> Vec<String> {
+        let mut redactions = vec!["[].id".into()];
+        for (i, result) in self.iter().enumerate() {
+            // Redact the timestamp in `HostStart` and `HostEnd`
+            // results.
+            if matches!(
+                result.r_type,
+                models::ResultType::HostStart | models::ResultType::HostEnd
+            ) {
+                redactions.push(format!("[{i}].message"))
+            }
+        }
+        redactions
     }
 }
 
@@ -332,7 +355,7 @@ impl Snapshottable for Vec<models::VTData> {
         self.sort_by_key(|vt| vt.oid.clone());
     }
 
-    fn redactions() -> Vec<String> {
+    fn redactions(&self) -> Vec<String> {
         // the entries in references appear in random order
         vec!["[].references".into()]
     }
@@ -344,7 +367,8 @@ async fn get_vts_with_information() {
         .config("basic_feed")
         .await;
 
-    t.request(GET, "/vts?information=1")
+    let vts = t
+        .request(GET, "/vts?information=1")
         .wait_for(
             StatusCode::OK
                 .with_timeout(Duration::from_millis(100))
@@ -354,6 +378,10 @@ async fn get_vts_with_information() {
         .assert_status(StatusCode::OK)
         .body::<Vec<models::VTData>>()
         .snapshot("vts");
+
+    assert!(vts.iter().all(|vt| !vt.filename.ends_with(".inc")));
+    assert!(vts.iter().any(|vt| vt.filename == "1.nasl"));
+    assert!(vts.iter().any(|vt| vt.filename == "test.notus"));
 }
 
 #[tokio::test]
@@ -378,18 +406,16 @@ async fn scan_lifecycle() {
         .snapshot("status");
 
     let results = scan.get_results().await.body::<Vec<models::Result>>();
-    assert!(results.is_empty());
+    assert!(!results.is_empty());
 
-    scan.get_result(0)
-        .await
-        .assert_status(StatusCode::NOT_FOUND);
+    scan.get_result(0).await.assert_status(StatusCode::OK);
 
-    let empty_range = scan
-        .get_result(0..0)
+    let host_start_end_results = scan
+        .get_result(0..2)
         .await
         .assert_status(StatusCode::OK)
         .body::<Vec<models::Result>>();
-    assert_eq!(empty_range.len(), 0);
+    assert_eq!(host_start_end_results.len(), 2);
 
     scan.delete().await;
     scan.get().await.assert_status(StatusCode::NOT_FOUND);
@@ -512,6 +538,12 @@ async fn container_image_scan_registry_subrepository_unauthorized() {
 #[tokio::test]
 async fn container_image_scan_registry_subrepository_forbidden() {
     check_container_image_scan_registry_subrepository(StatusCode::FORBIDDEN, "DENIED").await;
+}
+
+#[tokio::test]
+async fn container_image_scan_registry_subrepository_bad_request() {
+    check_container_image_scan_registry_subrepository(StatusCode::BAD_REQUEST, "NAME_UNKNOWN")
+        .await;
 }
 
 async fn check_container_image_scan_registry_subrepository(status: StatusCode, error_code: &str) {
