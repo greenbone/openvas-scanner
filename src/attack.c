@@ -565,9 +565,11 @@ attack_host (struct scan_globals *globals, struct in6_addr *ip,
   struct scheduler_plugin *plugin;
   pid_t parent;
 
-  override_host_credentials (globals, args->host);
 
   addr6_to_str (ip, ip_str);
+
+  override_host_credentials (globals, ip_str);
+
   host_kb = args->host_kb;
   host_vhosts = args->host->vhosts;
   globals->host_pid = getpid ();

@@ -35,6 +35,14 @@ enum credential_type
 
 typedef enum credential_type credential_type_t;
 
+struct cred_host
+{
+  char *hosts;
+  enum host_type type;
+  int index;
+};
+typedef struct cred_host cred_host_t;
+
 struct credential
 {
   credential_type_t type;
@@ -46,6 +54,7 @@ struct credential
     snmp_credential_t *snmp_credential;
     krb5_credential_t *krb5_credential;
   };
+  cred_host_t *host_list;
 };
 typedef struct credential credential_t;
 
@@ -60,6 +69,6 @@ struct scan_globals;
 /* Select and publish one type credential in the per-host scanner process per
  * service. */
 void
-override_host_credentials (struct scan_globals *, const gvm_host_t *);
+override_host_credentials (struct scan_globals *, const char *);
 
 #endif // MISC_CREDENTIALS_H

@@ -11,15 +11,36 @@
 #include "credentials.h"
 
 #include "base/hosts.h"
+#include "base/networking.h"
 #include "scanneraux.h"
 
+#include <arpa/inet.h>
 #include <cjson/cJSON.h>
+#include <ctype.h>
 #include <glib.h>
 #include <gnutls/gnutls.h>
 #include <gvm/base/prefs.h> /* for prefs_get */
 #include <gvm/util/json.h>
 #include <gvm/util/uuidutils.h> /* gvm_uuid_make */
 #include <libssh/libssh.h>
+#include <stdint.h>
+#include <string.h>
+
+/* ip matching prototypes*/
+static int
+ip_in_range (const char *ip_str, const char *range_str);
+
+static int
+ip_in_cidr (const char *ip_str, const char *cidr_str);
+
+static int
+compare_cidrs (const char *cidr_a, const char *cidr_b);
+
+static int
+compare_range_and_cidr (const char *range_str, const char *cidr_str);
+
+static int
+compare_ranges (const char *range_a, const char *range_b);
 
 #undef G_LOG_DOMAIN
 /**
@@ -83,14 +104,12 @@ struct ssh_credential_type
   char *private_key_uuid;
   char *privilege_username;
   char *privilege_password;
-  gvm_hosts_t *host_list;
 };
 
 struct smb_credential_type
 {
   char *username;
   char *password;
-  gvm_hosts_t *host_list;
 };
 
 struct krb5_credential_type
@@ -99,7 +118,6 @@ struct krb5_credential_type
   char *password;
   char *realm;
   char *kdc;
-  gvm_hosts_t *host_list;
 };
 
 struct snmp_credential_type
@@ -110,14 +128,12 @@ struct snmp_credential_type
   char *privacy_password;
   char *auth_proto;    // snmp authorization protocol. 0 for md5, 1 for sha1.
   char *privacy_proto; // snmp private protocol. 0 for des, 1 for aes
-  gvm_hosts_t *host_list;
 };
 
 struct esxi_credential_type
 {
   char *username;
   char *password;
-  gvm_hosts_t *host_list;
 };
 
 static int
@@ -245,43 +261,12 @@ get_esxi_credential_password (credential_t *credential)
   return credential->esxi_credential->password;
 }
 
-static gvm_hosts_t *
-create_host_list (char *host)
-{
-  gvm_hosts_t *host_list = NULL;
-  GSList *unresolved;
-
-  if (host && host[0] != '\0')
-    host_list = gvm_hosts_new (host);
-
-  if (host_list == NULL)
-    return host_list;
-
-  unresolved = gvm_hosts_resolve (host_list);
-  while (unresolved)
-    {
-      g_warning ("Couldn't resolve hostname '%s' tied to a credential",
-                 (char *) unresolved->data);
-      unresolved = unresolved->next;
-    }
-  g_slist_free_full (unresolved, g_free);
-
-  return host_list;
-}
-
 static int
-credential_ssh_new (cJSON *service, credential_t **credential, char *target)
+credential_ssh_new (cJSON *service, credential_t **credential, char *target,
+                    enum host_type h_type)
 {
   ssh_credential_t *cred = g_malloc0 (sizeof (ssh_credential_t));
   cJSON *item;
-  gvm_hosts_t *host_list = NULL;
-
-  if (target && target[0] != '\0')
-    {
-      host_list = create_host_list (target);
-      if (host_list)
-        cred->host_list = host_list;
-    }
 
   cred->port = gvm_json_obj_int (service, "port");
 
@@ -311,10 +296,18 @@ credential_ssh_new (cJSON *service, credential_t **credential, char *target)
     }
   if (item == NULL)
     {
-      gvm_hosts_free (host_list);
       g_free (cred);
       return -1;
     }
+
+  if (target != NULL && target[0] != '\0')
+    {
+      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
+      cred_h->hosts = g_strdup (target);
+      cred_h->type = h_type;
+      (*credential)->host_list = cred_h;
+    }
+
   (*credential)->type = SSH;
   (*credential)->ssh_credential = cred;
   ssh_credential_count++;
@@ -323,18 +316,12 @@ credential_ssh_new (cJSON *service, credential_t **credential, char *target)
 }
 
 static int
-credential_smb_new (cJSON *service, credential_t **credential, char *target)
+credential_smb_new (cJSON *service, credential_t **credential, char *target,
+                    enum host_type h_type)
 {
   smb_credential_t *cred = g_malloc0 (sizeof (smb_credential_t));
   cJSON *item;
-  gvm_hosts_t *host_list = NULL;
 
-  if (target && target[0] != '\0')
-    {
-      host_list = create_host_list (target);
-      if (host_list)
-        cred->host_list = host_list;
-    }
   item = cJSON_GetObjectItem (service, "up");
   if (item && cJSON_IsObject (item))
     {
@@ -343,10 +330,17 @@ credential_smb_new (cJSON *service, credential_t **credential, char *target)
     }
   if (item == NULL)
     {
-      gvm_hosts_free (host_list);
       g_free (cred);
       return -1;
     };
+
+  if (target != NULL && target[0] != '\0')
+    {
+      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
+      cred_h->hosts = g_strdup (target);
+      cred_h->type = h_type;
+      (*credential)->host_list = cred_h;
+    }
 
   (*credential)->type = SMB;
   (*credential)->smb_credential = cred;
@@ -356,18 +350,11 @@ credential_smb_new (cJSON *service, credential_t **credential, char *target)
 }
 
 static int
-credential_esxi_new (cJSON *service, credential_t **credential, char *target)
+credential_esxi_new (cJSON *service, credential_t **credential, char *target,
+                     enum host_type h_type)
 {
   esxi_credential_t *cred = g_malloc0 (sizeof (esxi_credential_t));
   cJSON *item;
-  gvm_hosts_t *host_list = NULL;
-
-  if (target && target[0] != '\0')
-    {
-      host_list = create_host_list (target);
-      if (host_list)
-        cred->host_list = host_list;
-    }
 
   item = cJSON_GetObjectItem (service, "up");
   if (item && cJSON_IsObject (item))
@@ -377,9 +364,16 @@ credential_esxi_new (cJSON *service, credential_t **credential, char *target)
     }
   if (item == NULL)
     {
-      gvm_hosts_free (host_list);
       g_free (cred);
       return -1;
+    }
+
+  if (target != NULL && target[0] != '\0')
+    {
+      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
+      cred_h->hosts = g_strdup (target);
+      cred_h->type = h_type;
+      (*credential)->host_list = cred_h;
     }
 
   (*credential)->type = ESXi;
@@ -390,18 +384,11 @@ credential_esxi_new (cJSON *service, credential_t **credential, char *target)
 }
 
 static int
-credential_snmp_new (cJSON *service, credential_t **credential, char *target)
+credential_snmp_new (cJSON *service, credential_t **credential, char *target,
+                     enum host_type h_type)
 {
   snmp_credential_t *cred = g_malloc0 (sizeof (snmp_credential_t));
   cJSON *item;
-  gvm_hosts_t *host_list = NULL;
-
-  if (target && target[0] != '\0')
-    {
-      host_list = create_host_list (target);
-      if (host_list)
-        cred->host_list = host_list;
-    }
 
   item = cJSON_GetObjectItem (service, "snmp");
   if (item && cJSON_IsObject (item))
@@ -417,9 +404,16 @@ credential_snmp_new (cJSON *service, credential_t **credential, char *target)
     }
   if (item == NULL)
     {
-      gvm_hosts_free (host_list);
       g_free (cred);
       return -1;
+    }
+
+  if (target != NULL && target[0] != '\0')
+    {
+      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
+      cred_h->hosts = g_strdup (target);
+      cred_h->type = h_type;
+      (*credential)->host_list = cred_h;
     }
 
   (*credential)->type = SNMP;
@@ -429,18 +423,11 @@ credential_snmp_new (cJSON *service, credential_t **credential, char *target)
 }
 
 static int
-credential_krb5_new (cJSON *service, credential_t **credential, char *target)
+credential_krb5_new (cJSON *service, credential_t **credential, char *target,
+                     enum host_type h_type)
 {
   krb5_credential_t *cred = g_malloc0 (sizeof (krb5_credential_t));
   cJSON *item;
-  gvm_hosts_t *host_list = NULL;
-
-  if (target && target[0] != '\0')
-    {
-      host_list = create_host_list (target);
-      if (host_list)
-        cred->host_list = host_list;
-    }
 
   item = cJSON_GetObjectItem (service, "krb5");
   if (item && cJSON_IsObject (item))
@@ -452,10 +439,18 @@ credential_krb5_new (cJSON *service, credential_t **credential, char *target)
     }
   if (item == NULL)
     {
-      gvm_hosts_free (host_list);
       g_free (cred);
       return -1;
     }
+
+  if (target != NULL && target[0] != '\0')
+    {
+      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
+      cred_h->hosts = g_strdup (target);
+      cred_h->type = h_type;
+      (*credential)->host_list = cred_h;
+    }
+
   (*credential)->type = KRB5;
   (*credential)->krb5_credential = cred;
   krb5_credential_count++;
@@ -505,14 +500,14 @@ get_esxi_credential_count (void)
 
 static int
 credential_new (cJSON *service_obj, char *service, char *host_value,
-                struct scan_globals **globals)
+                enum host_type h_type, struct scan_globals **globals)
 {
   credential_t *credential = g_malloc0 (sizeof (credential_t));
 
   int ret = 0;
   if (!g_strcmp0 (service, "ssh"))
     {
-      ret = credential_ssh_new (service_obj, &credential, host_value);
+      ret = credential_ssh_new (service_obj, &credential, host_value, h_type);
       if (ret == 0 && credential->ssh_credential->private_key != NULL
           && credential->ssh_credential->private_key[0] != '\0')
         {
@@ -533,19 +528,19 @@ credential_new (cJSON *service_obj, char *service, char *host_value,
     }
   else if (!g_strcmp0 (service, "smb"))
     {
-      ret = credential_smb_new (service_obj, &credential, host_value);
+      ret = credential_smb_new (service_obj, &credential, host_value, h_type);
     }
   else if (!g_strcmp0 (service, "esxi"))
     {
-      ret = credential_esxi_new (service_obj, &credential, host_value);
+      ret = credential_esxi_new (service_obj, &credential, host_value, h_type);
     }
   else if (!g_strcmp0 (service, "snmp"))
     {
-      ret = credential_snmp_new (service_obj, &credential, host_value);
+      ret = credential_snmp_new (service_obj, &credential, host_value, h_type);
     }
   else if (!g_strcmp0 (service, "krb5"))
     {
-      ret = credential_krb5_new (service_obj, &credential, host_value);
+      ret = credential_krb5_new (service_obj, &credential, host_value, h_type);
     }
   else
     {
@@ -611,19 +606,53 @@ process_credentials_json (const char *json_credentials,
             for (int i = 0; i < cJSON_GetArraySize (target); i++)
               {
                 cJSON *host_item = cJSON_GetArrayItem (target, i);
-                char *host_value = cJSON_GetStringValue (host_item);
-
-                if (host_value == NULL || host_value[0] == '\0')
-                  continue;
-                ret =
-                  credential_new (service_obj, service, host_value, globals);
-                total_err += ret;
+                char *host_value = g_strdup (cJSON_GetStringValue (host_item));
+                char *stripped = g_strstrip (host_value);
+                if (stripped == NULL || stripped[0] == '\0')
+                  {
+                    g_free (host_value);
+                    continue;
+                  }
+                int host_type = gvm_get_host_type (stripped);
+                /* if it is a host name, it can resolve to many single ip
+                 * addresses. After resolving, we create a new credential for
+                 * each ip address
+                 */
+                if (host_type == HOST_TYPE_NAME)
+                  {
+                    GSList *resolved_ips = gvm_resolve_list (stripped);
+                    for (GSList *ips_aux = resolved_ips; ips_aux != NULL;
+                         ips_aux = g_slist_next (ips_aux))
+                      {
+                        char *ip = addr6_as_str (ips_aux->data);
+                        ret = credential_new (service_obj, service, ip,
+                                              gvm_get_host_type (ip), globals);
+                        g_free (ip);
+                        total_err += ret;
+                      }
+                    g_slist_free (resolved_ips);
+                  }
+                /* for any other type, we store the range, the ip, the CIDR ()
+                 * and the corresponding type*/
+                else if (host_type < HOST_TYPE_MAX && host_type > 0)
+                  {
+                    ret = credential_new (service_obj, service, stripped,
+                                          host_type, globals);
+                    total_err += ret;
+                  }
+                else if (host_type == -1)
+                  {
+                    g_warning ("%s: invalid credential host", __func__);
+                    total_err++;
+                  }
+                else
+                  {
+                    ret = credential_new (service_obj, service, NULL,
+                                          HOST_TYPE_MAX, globals);
+                    total_err += ret;
+                  }
+                g_free (host_value);
               }
-          }
-        else
-          {
-            ret = credential_new (service_obj, service, NULL, globals);
-            total_err += ret;
           }
       }
   }
@@ -653,21 +682,18 @@ free_credential (gpointer data)
       g_free (credential->ssh_credential->private_key_uuid);
       g_free (credential->ssh_credential->privilege_username);
       g_free (credential->ssh_credential->privilege_password);
-      gvm_hosts_free (credential->ssh_credential->host_list);
       g_free (credential->ssh_credential);
     }
   else if (credential->type == SMB)
     {
       g_free (credential->smb_credential->username);
       g_free (credential->smb_credential->password);
-      gvm_hosts_free (credential->smb_credential->host_list);
       g_free (credential->smb_credential);
     }
   else if (credential->type == ESXi)
     {
       g_free (credential->esxi_credential->username);
       g_free (credential->esxi_credential->password);
-      gvm_hosts_free (credential->esxi_credential->host_list);
       g_free (credential->esxi_credential);
     }
   else if (credential->type == KRB5)
@@ -676,7 +702,6 @@ free_credential (gpointer data)
       g_free (credential->krb5_credential->password);
       g_free (credential->krb5_credential->realm);
       g_free (credential->krb5_credential->kdc);
-      gvm_hosts_free (credential->krb5_credential->host_list);
       g_free (credential->krb5_credential);
     }
   else if (credential->type == SNMP)
@@ -687,9 +712,15 @@ free_credential (gpointer data)
       g_free (credential->snmp_credential->privacy_password);
       g_free (credential->snmp_credential->auth_proto);
       g_free (credential->snmp_credential->privacy_proto);
-      gvm_hosts_free (credential->snmp_credential->host_list);
       g_free (credential->snmp_credential);
     }
+
+  if (credential->host_list)
+    {
+      g_free (credential->host_list->hosts);
+      g_free (credential->host_list);
+    }
+
   g_free (credential);
 }
 
@@ -712,19 +743,6 @@ store_smb_credential (credential_t *credential)
                                   : NULL);
 }
 
-static int
-match_smb_host_credential (credential_t *credential, const gvm_host_t *host)
-{
-  if (host == NULL || credential->smb_credential->host_list == NULL)
-    return 0;
-
-  if (!gvm_host_in_hosts (host, NULL, credential->smb_credential->host_list))
-    return 0;
-
-  store_smb_credential (credential);
-  return 1;
-}
-
 static void
 store_krb5_credential (credential_t *credential)
 {
@@ -743,19 +761,6 @@ store_krb5_credential (credential_t *credential)
                                   : NULL);
 }
 
-static int
-match_krb5_host_credential (credential_t *cred, const gvm_host_t *host)
-{
-  if (host == NULL || cred->krb5_credential->host_list == NULL)
-    return 0;
-
-  if (!gvm_host_in_hosts (host, NULL, cred->krb5_credential->host_list))
-    return 0;
-
-  store_krb5_credential (cred);
-  return 1;
-}
-
 static void
 store_esxi_credential (credential_t *cred)
 {
@@ -766,19 +771,6 @@ store_esxi_credential (credential_t *cred)
   prefs_set (OID_ESXI_AUTH_PASS, get_esxi_credential_password (cred)
                                    ? get_esxi_credential_password (cred)
                                    : NULL);
-}
-
-static int
-match_esxi_host_credential (credential_t *cred, const gvm_host_t *host)
-{
-  if (host == NULL || cred->esxi_credential->host_list == NULL)
-    return 0;
-
-  if (!gvm_host_in_hosts (host, NULL, cred->esxi_credential->host_list))
-    return 0;
-
-  store_esxi_credential (cred);
-  return 1;
 }
 
 static void
@@ -806,19 +798,6 @@ store_snmp_credential (credential_t *credential)
              get_snmp_credential_privacy_proto (credential)
                ? get_snmp_credential_privacy_proto (credential)
                : NULL);
-}
-
-static int
-match_snmp_host_credential (credential_t *credential, const gvm_host_t *host)
-{
-  if (host == NULL || credential->snmp_credential->host_list == NULL)
-    return 0;
-
-  if (!gvm_host_in_hosts (host, NULL, credential->snmp_credential->host_list))
-    return 0;
-
-  store_snmp_credential (credential);
-  return 1;
 }
 
 static void
@@ -860,30 +839,110 @@ store_ssh_credential (credential_t *credential)
 }
 
 static int
-match_ssh_host_credential (credential_t *credential, const gvm_host_t *host)
+ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre_select_cred)
 {
-  if (host == NULL || credential->ssh_credential->host_list == NULL)
+  cred_host_t *cred_h;
+  int cidr_match = 0;
+  int range_match = 0;
+  int pre_is_cidr = 0;
+  int pre_is_range = 0;
+  int new_is_cidr = 0;
+  int new_is_range = 0;
+
+  // Already selected an IP address matching credential.
+  // Nothing to do with the new credential.
+  if (pre_select_cred
+      && (pre_select_cred->type == HOST_TYPE_IPV4
+          || pre_select_cred->type == HOST_TYPE_IPV6))
     return 0;
 
-  if (!gvm_host_find_in_hosts (host, NULL,
-                               credential->ssh_credential->host_list))
+  // missing data for checking
+  if (!cred || !cred->host_list || !cred->host_list->hosts || !ip_str)
     return 0;
+  cred_h = cred->host_list;
 
-  store_ssh_credential (credential);
-  return 1;
+  // Direct ip match
+  if (!g_strcmp0 (cred_h->hosts, ip_str))
+    return 1;
+
+  if (pre_select_cred != NULL)
+    {
+      pre_is_cidr = pre_select_cred->type == HOST_TYPE_CIDR6_BLOCK
+                    || pre_select_cred->type == HOST_TYPE_CIDR_BLOCK;
+      pre_is_range = pre_select_cred->type == HOST_TYPE_RANGE6_LONG
+                     || pre_select_cred->type == HOST_TYPE_RANGE_LONG;
+    }
+
+  new_is_cidr = cred_h->type == HOST_TYPE_CIDR6_BLOCK
+                || cred_h->type == HOST_TYPE_CIDR_BLOCK;
+  new_is_range = cred_h->type == HOST_TYPE_RANGE6_LONG
+                 || cred_h->type == HOST_TYPE_RANGE_LONG;
+
+  // check if it is a cidr and if the ip is present
+  if (new_is_cidr && ip_in_cidr (ip_str, cred_h->hosts))
+    cidr_match = 1;
+  else if (new_is_range && ip_in_range (ip_str, cred_h->hosts))
+    range_match = 1;
+
+  // First match for this host against CIDR or range
+  if (pre_select_cred == NULL && (cidr_match || range_match))
+    return 1;
+
+  // Check if the new credential host matches better than the one stored in
+  // preselected.
+  if (cidr_match && pre_is_cidr // new cidr is better than pre cidr
+      && compare_cidrs (pre_select_cred->hosts, cred_h->hosts) == -1)
+    return 1;
+  else if (cidr_match && pre_is_range // new cidr is better than pre range
+           && compare_range_and_cidr (pre_select_cred->hosts, cred_h->hosts)
+                == 1)
+    return 1;
+  else if (range_match && pre_is_cidr // new range is better than the pre cidr
+           && compare_range_and_cidr (cred_h->hosts, pre_select_cred->hosts)
+                == 0)
+    return 1;
+  else if (range_match && pre_is_range // new range is better than the pre range
+           && compare_ranges (pre_select_cred->hosts, cred_h->hosts) == 1)
+    return 1;
+
+  return 0;
 }
 
 struct credential_check_data
 {
-  const gvm_host_t *host;
+  const char *host;
   credential_type_t type;
-  gboolean ssh_selected;
-  gboolean smb_selected;
-  gboolean snmp_selected;
-  gboolean krb5_selected;
-  gboolean esxi_selected;
+  uint32_t index;
+  cred_host_t *pre_selected_ssh_cred;
+  cred_host_t *pre_selected_smb_cred;
+  cred_host_t *pre_selected_krb5_cred;
+  cred_host_t *pre_selected_snmp_cred;
+  cred_host_t *pre_selected_esxi_cred;
 };
 
+static void
+cred_host_free (cred_host_t *cred_host)
+{
+  if (cred_host == NULL)
+    return;
+
+  g_free (cred_host->hosts);
+  g_free (cred_host);
+}
+
+static void
+credential_check_data_free (struct credential_check_data *data)
+{
+  if (data == NULL)
+    return;
+
+  cred_host_free (data->pre_selected_ssh_cred);
+  cred_host_free (data->pre_selected_smb_cred);
+  cred_host_free (data->pre_selected_krb5_cred);
+  cred_host_free (data->pre_selected_snmp_cred);
+  cred_host_free (data->pre_selected_esxi_cred);
+  g_free (data);
+}
 /**
  * @brief Stores the first matching credential to be used for the current
  * scanned host
@@ -893,34 +952,109 @@ set_host_credential (gpointer credential, gpointer user_data)
 {
   struct credential_check_data *data = user_data;
   credential_t *cred = credential;
+  int is_match = 0;
 
   if (cred->type != data->type)
-    return;
+    {
+      data->index++;
+      return;
+    }
 
-  if (cred->type == SSH && data->ssh_selected != TRUE)
+  if (cred->type == SSH)
     {
-      data->ssh_selected = match_ssh_host_credential (cred, data->host);
+      is_match = ip_match (cred, data->host, data->pre_selected_ssh_cred);
+      if (is_match)
+        {
+          if (data->pre_selected_ssh_cred)
+            {
+              g_free (data->pre_selected_ssh_cred->hosts);
+              g_free (data->pre_selected_ssh_cred);
+            }
+
+          data->pre_selected_ssh_cred = g_malloc0 (sizeof (cred_host_t));
+          data->pre_selected_ssh_cred->hosts =
+            g_strdup (cred->host_list->hosts);
+          data->pre_selected_ssh_cred->type = cred->host_list->type;
+          data->pre_selected_ssh_cred->index = data->index;
+        }
     }
-  else if (cred->type == SNMP && data->snmp_selected != TRUE)
+  else if (cred->type == SNMP)
     {
-      data->snmp_selected = match_snmp_host_credential (cred, data->host);
+      is_match = ip_match (cred, data->host, data->pre_selected_snmp_cred);
+      if (is_match)
+        {
+          if (data->pre_selected_snmp_cred)
+            {
+              g_free (data->pre_selected_snmp_cred->hosts);
+              g_free (data->pre_selected_snmp_cred);
+            }
+
+          data->pre_selected_snmp_cred = g_malloc0 (sizeof (cred_host_t));
+          data->pre_selected_snmp_cred->hosts =
+            g_strdup (cred->host_list->hosts);
+          data->pre_selected_snmp_cred->type = cred->host_list->type;
+          data->pre_selected_snmp_cred->index = data->index;
+        }
     }
-  else if (cred->type == SMB && data->smb_selected != TRUE)
+  else if (cred->type == SMB)
     {
-      data->smb_selected = match_smb_host_credential (cred, data->host);
+      is_match = ip_match (cred, data->host, data->pre_selected_smb_cred);
+      if (is_match)
+        {
+          if (data->pre_selected_smb_cred)
+            {
+              g_free (data->pre_selected_smb_cred->hosts);
+              g_free (data->pre_selected_smb_cred);
+            }
+
+          data->pre_selected_smb_cred = g_malloc0 (sizeof (cred_host_t));
+          data->pre_selected_smb_cred->hosts =
+            g_strdup (cred->host_list->hosts);
+          data->pre_selected_smb_cred->type = cred->host_list->type;
+          data->pre_selected_smb_cred->index = data->index;
+        }
     }
-  else if (cred->type == KRB5 && data->krb5_selected != TRUE)
+  else if (cred->type == KRB5)
     {
-      data->krb5_selected = match_krb5_host_credential (cred, data->host);
+      is_match = ip_match (cred, data->host, data->pre_selected_krb5_cred);
+      if (is_match)
+        {
+          if (data->pre_selected_krb5_cred)
+            {
+              g_free (data->pre_selected_krb5_cred->hosts);
+              g_free (data->pre_selected_krb5_cred);
+            }
+
+          data->pre_selected_krb5_cred = g_malloc0 (sizeof (cred_host_t));
+          data->pre_selected_krb5_cred->hosts =
+            g_strdup (cred->host_list->hosts);
+          data->pre_selected_krb5_cred->type = cred->host_list->type;
+          data->pre_selected_krb5_cred->index = data->index;
+        }
     }
-  else if (cred->type == ESXi && data->esxi_selected != TRUE)
+  else if (cred->type == ESXi)
     {
-      data->esxi_selected = match_esxi_host_credential (cred, data->host);
+      is_match = ip_match (cred, data->host, data->pre_selected_esxi_cred);
+      if (is_match)
+        {
+          if (data->pre_selected_esxi_cred)
+            {
+              g_free (data->pre_selected_esxi_cred->hosts);
+              g_free (data->pre_selected_esxi_cred);
+            }
+
+          data->pre_selected_esxi_cred = g_malloc0 (sizeof (cred_host_t));
+          data->pre_selected_esxi_cred->hosts =
+            g_strdup (cred->host_list->hosts);
+          data->pre_selected_esxi_cred->type = cred->host_list->type;
+          data->pre_selected_esxi_cred->index = data->index;
+        }
     }
+  data->index++;
 }
 
 static void
-set_host_credentials (GSList *credentials, const gvm_host_t *host,
+set_host_credentials (GSList *credentials, const char *host,
                       credential_type_t type)
 {
   if (host == NULL)
@@ -930,14 +1064,53 @@ set_host_credentials (GSList *credentials, const gvm_host_t *host,
     g_malloc0 (sizeof (struct credential_check_data));
   user_data->host = host;
   user_data->type = type;
+  user_data->index = 0;
 
+  // Find the best matching host in for each credential service
   g_slist_foreach (credentials, (GFunc) set_host_credential,
                    (gpointer) user_data);
-  g_free (user_data);
+
+  // And stores the better matching credential for each service for the rest of
+  // the scan
+  if (user_data->pre_selected_ssh_cred != NULL)
+    {
+      credential_t *final_ssh_cred =
+        g_slist_nth_data (credentials, user_data->pre_selected_ssh_cred->index);
+      store_ssh_credential (final_ssh_cred);
+    }
+  if (user_data->pre_selected_smb_cred != NULL)
+    {
+      credential_t *final_smb_cred =
+        g_slist_nth_data (credentials, user_data->pre_selected_smb_cred->index);
+      store_smb_credential (final_smb_cred);
+    }
+
+  if (user_data->pre_selected_krb5_cred != NULL)
+    {
+      credential_t *final_krb5_cred = g_slist_nth_data (
+        credentials, user_data->pre_selected_krb5_cred->index);
+      store_krb5_credential (final_krb5_cred);
+    }
+
+  if (user_data->pre_selected_snmp_cred != NULL)
+    {
+      credential_t *final_snmp_cred = g_slist_nth_data (
+        credentials, user_data->pre_selected_snmp_cred->index);
+      store_snmp_credential (final_snmp_cred);
+    }
+
+  if (user_data->pre_selected_esxi_cred != NULL)
+    {
+      credential_t *final_esxi_cred = g_slist_nth_data (
+        credentials, user_data->pre_selected_esxi_cred->index);
+      store_esxi_credential (final_esxi_cred);
+    }
+
+  credential_check_data_free (user_data);
 }
 
 static void
-select_host_ssh_credential (GSList *credentials, const gvm_host_t *host)
+select_host_ssh_credential (GSList *credentials, const char *host)
 {
   if (get_ssh_credential_count () < 1)
     return;
@@ -946,7 +1119,7 @@ select_host_ssh_credential (GSList *credentials, const gvm_host_t *host)
 }
 
 static void
-select_host_smb_credential (GSList *credentials, const gvm_host_t *host)
+select_host_smb_credential (GSList *credentials, const char *host)
 {
   if (get_smb_credential_count () < 1)
     return;
@@ -955,7 +1128,7 @@ select_host_smb_credential (GSList *credentials, const gvm_host_t *host)
 }
 
 static void
-select_host_snmp_credential (GSList *credentials, const gvm_host_t *host)
+select_host_snmp_credential (GSList *credentials, const char *host)
 {
   if (get_snmp_credential_count () < 1)
     return;
@@ -963,7 +1136,7 @@ select_host_snmp_credential (GSList *credentials, const gvm_host_t *host)
 }
 
 static void
-select_host_krb5_credential (GSList *credentials, const gvm_host_t *host)
+select_host_krb5_credential (GSList *credentials, const char *host)
 {
   if (get_krb5_credential_count () < 1)
     return;
@@ -971,7 +1144,7 @@ select_host_krb5_credential (GSList *credentials, const gvm_host_t *host)
 }
 
 static void
-select_host_esxi_credential (GSList *credentials, const gvm_host_t *host)
+select_host_esxi_credential (GSList *credentials, const char *host)
 {
   if (get_esxi_credential_count () < 1)
     return;
@@ -980,7 +1153,7 @@ select_host_esxi_credential (GSList *credentials, const gvm_host_t *host)
 }
 
 void
-override_host_credentials (struct scan_globals *globals, const gvm_host_t *host)
+override_host_credentials (struct scan_globals *globals, const char *host)
 {
   if (globals == NULL || globals->credentials == NULL || host == NULL)
     return;
@@ -990,4 +1163,509 @@ override_host_credentials (struct scan_globals *globals, const gvm_host_t *host)
   select_host_krb5_credential (globals->credentials, host);
   select_host_snmp_credential (globals->credentials, host);
   select_host_esxi_credential (globals->credentials, host);
+}
+
+/* IP match in range or CIDR and CIDR vs range sizes comparison */
+
+#define CIDR_BUF_SIZE 64
+#define RANGE_BUF_SIZE 128
+#define MAX_V4_OCTETS 3
+#define MAX_V6_HEXTETS 7
+#define V6_WORD_COUNT 8
+
+// Portable 128-bit unsigned integer representation (high 64 bits, low 64 bits)
+typedef struct
+{
+  uint64_t hi;
+  uint64_t lo;
+} uint128_custom_t;
+
+/* ============================================================================
+ * 128-Bit Arithmetic & Bitwise Helpers
+ * ============================================================================
+ */
+
+static int
+u128_cmp (uint128_custom_t a, uint128_custom_t b)
+{
+  if (a.hi != b.hi)
+    return (a.hi > b.hi) ? 1 : -1;
+  if (a.lo != b.lo)
+    return (a.lo > b.lo) ? 1 : -1;
+  return 0;
+}
+
+static uint128_custom_t
+u128_sub (uint128_custom_t a, uint128_custom_t b)
+{
+  uint128_custom_t res;
+  res.lo = a.lo - b.lo;
+  res.hi = a.hi - b.hi - (a.lo < b.lo ? 1ULL : 0ULL);
+  return res;
+}
+
+// Computes (2^host_bits - 1) safely without 128-bit overflow
+static uint128_custom_t
+max_host_offset (int host_bits)
+{
+  uint128_custom_t res = {0, 0};
+  if (host_bits <= 0)
+    return res;
+
+  if (host_bits <= 64)
+    {
+      res.lo = (host_bits == 64) ? UINT64_MAX : ((1ULL << host_bits) - 1ULL);
+    }
+  else
+    {
+      int hi_bits = host_bits - 64;
+      res.lo = UINT64_MAX;
+      res.hi = (hi_bits == 64) ? UINT64_MAX : ((1ULL << hi_bits) - 1ULL);
+    }
+  return res;
+}
+
+// Builds a 128-bit subnet mask for a given prefix length
+static uint128_custom_t
+make_netmask (int family, int prefix)
+{
+  uint128_custom_t mask = {0, 0};
+  if (prefix <= 0)
+    return mask;
+
+  if (family == AF_INET)
+    {
+      mask.lo = (prefix == 32) ? 0xFFFFFFFFULL
+                               : ((~0ULL << (32 - prefix)) & 0xFFFFFFFFULL);
+    }
+  else
+    {
+      if (prefix <= 64)
+        {
+          mask.hi = (prefix == 64) ? UINT64_MAX : (~0ULL << (64 - prefix));
+          mask.lo = 0;
+        }
+      else
+        {
+          mask.hi = UINT64_MAX;
+          int lo_prefix = prefix - 64;
+          mask.lo =
+            (lo_prefix == 64) ? UINT64_MAX : (~0ULL << (64 - lo_prefix));
+        }
+    }
+  return mask;
+}
+
+/* ============================================================================
+ * Parsing Helpers (IP, CIDR, Long & Short Ranges)
+ * ============================================================================
+ */
+
+static char *
+trim_whitespace (char *str)
+{
+  while (isspace ((unsigned char) *str))
+    str++;
+  if (*str == '\0')
+    return str;
+
+  char *end = str + strlen (str) - 1;
+  while (end > str && isspace ((unsigned char) *end))
+    end--;
+  *(end + 1) = '\0';
+  return str;
+}
+
+static int
+parse_ip (const char *ip_str, int *out_family, uint128_custom_t *out_val)
+{
+  if (!ip_str)
+    return 0;
+
+  struct in_addr v4;
+  struct in6_addr v6;
+
+  if (inet_pton (AF_INET, ip_str, &v4) == 1)
+    {
+      if (out_family)
+        *out_family = AF_INET;
+      if (out_val)
+        {
+          out_val->hi = 0;
+          out_val->lo = (uint64_t) ntohl (v4.s_addr);
+        }
+      return 1;
+    }
+
+  if (inet_pton (AF_INET6, ip_str, &v6) == 1)
+    {
+      if (out_family)
+        *out_family = AF_INET6;
+      if (out_val)
+        {
+          out_val->hi = 0;
+          out_val->lo = 0;
+          for (int i = 0; i < 8; i++)
+            {
+              out_val->hi = (out_val->hi << 8) | v6.s6_addr[i];
+              out_val->lo = (out_val->lo << 8) | v6.s6_addr[i + 8];
+            }
+        }
+      return 1;
+    }
+
+  return 0;
+}
+
+static int
+parse_cidr (const char *cidr_str, int *out_family, uint128_custom_t *out_ip,
+            int *out_prefix)
+{
+  if (!cidr_str)
+    return 0;
+
+  char buf[CIDR_BUF_SIZE];
+  if (strlen (cidr_str) >= sizeof (buf))
+    return 0;
+  strcpy (buf, cidr_str);
+
+  char *slash = strchr (buf, '/');
+  if (!slash)
+    return 0;
+  *slash = '\0';
+
+  int family;
+  uint128_custom_t ip;
+  if (!parse_ip (trim_whitespace (buf), &family, &ip))
+    {
+      return 0;
+    }
+
+  int max_prefix = (family == AF_INET) ? 32 : 128;
+  char *prefix_str = trim_whitespace (slash + 1);
+  char *endptr;
+  long prefix = strtol (prefix_str, &endptr, 10);
+  if (*prefix_str == '\0' || *endptr != '\0' || prefix < 0
+      || prefix > max_prefix)
+    {
+      return 0;
+    }
+
+  if (out_family)
+    *out_family = family;
+  if (out_ip)
+    *out_ip = ip;
+  if (out_prefix)
+    *out_prefix = (int) prefix;
+  return 1;
+}
+
+static int
+parse_ipv4_short_end (uint32_t start_ip, const char *short_str,
+                      uint32_t *out_end)
+{
+  if (!short_str || *short_str == '\0')
+    return 0;
+
+  uint32_t octets[MAX_V4_OCTETS];
+  int count = 0;
+  const char *p = short_str;
+
+  while (*p != '\0')
+    {
+      if (count >= MAX_V4_OCTETS || !isdigit ((unsigned char) *p))
+        return 0;
+      char *endptr;
+      long val = strtol (p, &endptr, 10);
+      if (val < 0 || val > 255)
+        return 0;
+      octets[count++] = (uint32_t) val;
+
+      if (*endptr == '.')
+        {
+          p = endptr + 1;
+          if (*p == '\0')
+            return 0;
+        }
+      else if (*endptr == '\0')
+        {
+          break;
+        }
+      else
+        {
+          return 0;
+        }
+    }
+
+  int keep_bits = (4 - count) * 8;
+  uint32_t mask = (keep_bits == 0) ? 0 : (~0U << (32 - keep_bits));
+  uint32_t end_ip = start_ip & mask;
+
+  for (int i = 0; i < count; i++)
+    {
+      int shift = (count - 1 - i) * 8;
+      end_ip |= (octets[i] << shift);
+    }
+
+  *out_end = end_ip;
+  return 1;
+}
+
+static int
+parse_ipv6_short_end (uint128_custom_t start_ip, const char *short_str,
+                      uint128_custom_t *out_end)
+{
+  if (!short_str || *short_str == '\0' || strstr (short_str, "::") != NULL)
+    {
+      return 0;
+    }
+
+  uint16_t hextets[MAX_V6_HEXTETS];
+  int count = 0;
+  const char *p = short_str;
+
+  while (*p != '\0')
+    {
+      if (count >= MAX_V6_HEXTETS || !isxdigit ((unsigned char) *p))
+        return 0;
+      char *endptr;
+      unsigned long val = strtoul (p, &endptr, 16);
+      if (val > 0xFFFF || (endptr - p) > 4)
+        return 0;
+      hextets[count++] = (uint16_t) val;
+
+      if (*endptr == ':')
+        {
+          p = endptr + 1;
+          if (*p == '\0')
+            return 0;
+        }
+      else if (*endptr == '\0')
+        {
+          break;
+        }
+      else
+        {
+          return 0;
+        }
+    }
+
+  uint16_t words[V6_WORD_COUNT];
+  for (int i = 0; i < 4; i++)
+    {
+      words[i] = (uint16_t) ((start_ip.hi >> ((3 - i) * 16)) & 0xFFFF);
+      words[i + 4] = (uint16_t) ((start_ip.lo >> ((3 - i) * 16)) & 0xFFFF);
+    }
+
+  for (int i = 0; i < count; i++)
+    {
+      words[V6_WORD_COUNT - count + i] = hextets[i];
+    }
+
+  out_end->hi = 0;
+  out_end->lo = 0;
+  for (int i = 0; i < 4; i++)
+    {
+      out_end->hi = (out_end->hi << 16) | words[i];
+      out_end->lo = (out_end->lo << 16) | words[i + 4];
+    }
+  return 1;
+}
+
+/**
+ * Parses an IPv4 or IPv6 range in long or short format:
+ *   e.g. "192.168.0.1-192.168.2.255", "192.168.0.1-2.255", "2001:db8::1-ff"
+ */
+static int
+parse_range (const char *range_str, int *out_family,
+             uint128_custom_t *out_start, uint128_custom_t *out_end)
+{
+  if (!range_str)
+    return 0;
+
+  char buf[RANGE_BUF_SIZE];
+  if (strlen (range_str) >= sizeof (buf))
+    return 0;
+  strcpy (buf, range_str);
+
+  char *dash = strchr (buf, '-');
+  if (!dash || strchr (dash + 1, '-') != NULL)
+    return 0;
+  *dash = '\0';
+
+  char *start_str = trim_whitespace (buf);
+  char *end_str = trim_whitespace (dash + 1);
+
+  int start_fam, end_fam;
+  uint128_custom_t start_ip, end_ip;
+
+  if (!parse_ip (start_str, &start_fam, &start_ip))
+    return 0;
+
+  if (parse_ip (end_str, &end_fam, &end_ip))
+    {
+      if (start_fam != end_fam)
+        return 0;
+    }
+  else if (start_fam == AF_INET)
+    {
+      uint32_t end_v4;
+      if (!parse_ipv4_short_end ((uint32_t) start_ip.lo, end_str, &end_v4))
+        return 0;
+      end_ip.hi = 0;
+      end_ip.lo = (uint64_t) end_v4;
+    }
+  else
+    {
+      if (!parse_ipv6_short_end (start_ip, end_str, &end_ip))
+        return 0;
+    }
+
+  if (u128_cmp (start_ip, end_ip) > 0)
+    return 0;
+
+  if (out_family)
+    *out_family = start_fam;
+  if (out_start)
+    *out_start = start_ip;
+  if (out_end)
+    *out_end = end_ip;
+  return 1;
+}
+
+/* ============================================================================
+ * Public API Functions
+ * ============================================================================
+ */
+
+/**
+ * 1. Checks if a range ("start-end", long or short) includes strictly more IPs
+ * than a CIDR. Returns: 1 (range > CIDR), 0 (range <= CIDR), -1 (invalid input
+ * or family mismatch).
+ */
+static int
+compare_range_and_cidr (const char *range_str, const char *cidr_str)
+{
+  int range_fam, cidr_fam, prefix;
+  uint128_custom_t start_ip, end_ip;
+
+  if (!parse_range (range_str, &range_fam, &start_ip, &end_ip)
+      || !parse_cidr (cidr_str, &cidr_fam, NULL, &prefix))
+    {
+      return -1;
+    }
+
+  if (range_fam != cidr_fam)
+    return -1;
+
+  int max_prefix = (cidr_fam == AF_INET) ? 32 : 128;
+  uint128_custom_t range_span = u128_sub (end_ip, start_ip);
+  uint128_custom_t cidr_span = max_host_offset (max_prefix - prefix);
+
+  return (u128_cmp (range_span, cidr_span) > 0) ? 1 : 0;
+}
+
+/**
+ * 2. Checks if a single IP address falls inside a range ("start-end", long or
+ * short).
+ */
+static int
+ip_in_range (const char *ip_str, const char *range_str)
+{
+  int ip_fam, range_fam;
+  uint128_custom_t ip, start_ip, end_ip;
+
+  if (!parse_ip (ip_str, &ip_fam, &ip)
+      || !parse_range (range_str, &range_fam, &start_ip, &end_ip))
+    {
+      return 0;
+    }
+
+  if (ip_fam != range_fam)
+    return 0;
+
+  return (u128_cmp (ip, start_ip) >= 0) && (u128_cmp (ip, end_ip) <= 0);
+}
+
+/**
+ * 3. Checks if a single IP address falls inside a CIDR block (IPv4 or IPv6).
+ */
+static int
+ip_in_cidr (const char *ip_str, const char *cidr_str)
+{
+  int ip_fam, cidr_fam, prefix;
+  uint128_custom_t ip, cidr_ip;
+
+  if (!parse_ip (ip_str, &ip_fam, &ip)
+      || !parse_cidr (cidr_str, &cidr_fam, &cidr_ip, &prefix))
+    {
+      return 0;
+    }
+
+  if (ip_fam != cidr_fam)
+    return 0;
+  uint128_custom_t mask = make_netmask (cidr_fam, prefix);
+  return ((ip.hi & mask.hi) == (cidr_ip.hi & mask.hi))
+         && ((ip.lo & mask.lo) == (cidr_ip.lo & mask.lo));
+}
+
+/**
+   Compares two CIDRs (IPv4 or IPv6) by address count.
+   Returns: 1 (cidr_a > cidr_b), -1 (cidr_b > cidr_a), 0 (equal), -2 (invalid).
+*/
+static int
+compare_cidrs (const char *cidr_a, const char *cidr_b)
+{
+  int fam_a, fam_b, prefix_a, prefix_b;
+
+  if (!parse_cidr (cidr_a, &fam_a, NULL, &prefix_a)
+      || !parse_cidr (cidr_b, &fam_b, NULL, &prefix_b))
+    {
+      return -2;
+    }
+  int host_bits_a = ((fam_a == AF_INET) ? 32 : 128) - prefix_a;
+  int host_bits_b = ((fam_b == AF_INET) ? 32 : 128) - prefix_b;
+  if (host_bits_a > host_bits_b)
+    return 1;
+  if (host_bits_a < host_bits_b)
+    return -1;
+  return 0;
+}
+
+/**
+ * 5. Compares two IP ranges ("start-end", long or short, IPv4 or IPv6) by
+ * address count.
+ *
+ * Returns:
+ *   1  if range_a includes strictly more IP addresses than range_b
+ *  -1  if range_b includes strictly more IP addresses than range_a
+ *   0  if both ranges include the exact same number of IP addresses
+ *  -2  if either range string is invalid (or if address families mismatch)
+ */
+static int
+compare_ranges (const char *range_a, const char *range_b)
+{
+  int fam_a, fam_b;
+  uint128_custom_t start_a, end_a;
+  uint128_custom_t start_b, end_b;
+
+  if (!parse_range (range_a, &fam_a, &start_a, &end_a)
+      || !parse_range (range_b, &fam_b, &start_b, &end_b))
+    {
+      return -2;
+    }
+
+  // Optional: remove this check if you want to allow comparing IPv4 vs IPv6
+  // ranges
+  if (fam_a != fam_b)
+    {
+      return -2;
+    }
+
+  // Compare (end_a - start_a) vs (end_b - start_b), which is mathematically
+  // identical to comparing (count_a) vs (count_b) without +1 overflow.
+  uint128_custom_t span_a = u128_sub (end_a, start_a);
+  uint128_custom_t span_b = u128_sub (end_b, start_b);
+
+  return u128_cmp (span_a, span_b);
 }
