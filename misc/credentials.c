@@ -624,6 +624,15 @@ process_credentials_json (const char *json_credentials,
                 if (host_type == HOST_TYPE_NAME)
                   {
                     GSList *resolved_ips = gvm_resolve_list (stripped);
+                    if (resolved_ips == NULL)
+                      {
+                        g_warning ("%s: Not possible to resolve a host name. "
+                                   "This credential will be skipped",
+                                   __func__);
+                        total_err++;
+                        g_free (host_value);
+                        continue;
+                      }
                     for (GSList *ips_aux = resolved_ips; ips_aux != NULL;
                          ips_aux = g_slist_next (ips_aux))
                       {
@@ -650,8 +659,12 @@ process_credentials_json (const char *json_credentials,
                   }
                 else
                   {
-                    ret = credential_new (service_obj, service, NULL,
-                                          HOST_TYPE_MAX, globals);
+                    // Credentials without hosts are skipped. A default one
+                    // for each service can be sent by openvasd as script
+                    // preferneces for backward compatibility.
+                    g_warning (
+                      "%s: empty host value. This credential will be skipped",
+                      __func__);
                     total_err += ret;
                   }
                 g_free (host_value);
