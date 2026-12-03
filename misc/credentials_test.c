@@ -1,0 +1,370 @@
+/* SPDX-FileCopyrightText: 2026 Greenbone AG
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#include "credentials.c"
+#include "scanneraux.h"
+
+#include <cgreen/cgreen.h>
+#include <cgreen/mocks.h>
+#include <gvm/base/hosts.h>
+
+Describe (credentials);
+BeforeEach (credentials)
+{
+}
+AfterEach (credentials)
+{
+}
+
+Ensure (credentials, ip_in_range_matches_long_and_short_ranges)
+{
+  assert_true (ip_in_range ("192.168.0.5", "192.168.0.1-192.168.0.10"));
+  assert_true (ip_in_range ("192.168.0.1", "192.168.0.1-192.168.0.10"));
+  assert_true (ip_in_range ("192.168.0.10", "192.168.0.1-192.168.0.10"));
+  assert_false (ip_in_range ("192.168.0.11", "192.168.0.1-192.168.0.10"));
+  assert_false (ip_in_range ("192.168.0.0", "192.168.0.1-192.168.0.10"));
+
+  assert_true (ip_in_range ("192.168.15.15", "192.168.15.10-20"));
+  assert_false (ip_in_range ("192.168.15.21", "192.168.15.10-20"));
+  assert_true (ip_in_range ("192.168.16.1", "192.168.15.10-16.5"));
+
+  assert_true (ip_in_range ("::10", "::1-ff"));
+  assert_false (ip_in_range ("::100", "::1-ff"));
+  assert_true (ip_in_range ("2001:db8::5", "2001:db8::1-2001:db8::10"));
+  assert_false (ip_in_range ("2001:db8::11", "2001:db8::1-2001:db8::10"));
+}
+
+Ensure (credentials, ip_in_range_rejects_invalid_input)
+{
+  assert_false (ip_in_range ("192.168.0.5", "2001:db8::1-2001:db8::10"));
+  assert_false (ip_in_range ("::5", "192.168.0.1-192.168.0.10"));
+  assert_false (ip_in_range ("192.168.0.5", "192.168.0.10-192.168.0.1"));
+  assert_false (ip_in_range ("192.168.0.5", "192.168.0.1"));
+  assert_false (ip_in_range ("192.168.0.5", "192.168.0.1-"));
+  assert_false (ip_in_range ("not-an-ip", "192.168.0.1-192.168.0.10"));
+  assert_false (ip_in_range (NULL, "192.168.0.1-192.168.0.10"));
+  assert_false (ip_in_range ("192.168.0.5", NULL));
+}
+
+Ensure (credentials, ip_in_cidr_matches_ipv4_and_ipv6)
+{
+  assert_true (ip_in_cidr ("192.168.1.77", "192.168.1.0/24"));
+  assert_false (ip_in_cidr ("192.168.2.1", "192.168.1.0/24"));
+  assert_true (ip_in_cidr ("10.1.2.3", "10.0.0.0/8"));
+  assert_true (ip_in_cidr ("192.168.1.1", "192.168.1.1/32"));
+  assert_false (ip_in_cidr ("192.168.1.2", "192.168.1.1/32"));
+  assert_true (ip_in_cidr ("8.8.8.8", "0.0.0.0/0"));
+
+  assert_true (ip_in_cidr ("2001:db8::1", "2001:db8::/32"));
+  assert_false (ip_in_cidr ("2001:db9::1", "2001:db8::/32"));
+  assert_true (ip_in_cidr ("2001:db8::ff", "2001:db8::/120"));
+  assert_false (ip_in_cidr ("2001:db8::100", "2001:db8::/120"));
+  assert_true (ip_in_cidr ("2001:db8::1", "2001:db8::1/128"));
+  assert_true (ip_in_cidr ("::1", "::/0"));
+}
+
+Ensure (credentials, ip_in_cidr_rejects_invalid_input)
+{
+  assert_false (ip_in_cidr ("192.168.1.1", "2001:db8::/32"));
+  assert_false (ip_in_cidr ("2001:db8::1", "192.168.1.0/24"));
+  assert_false (ip_in_cidr ("192.168.1.1", "192.168.1.0"));
+  assert_false (ip_in_cidr ("192.168.1.1", "192.168.1.0/33"));
+  assert_false (ip_in_cidr ("192.168.1.1", "192.168.1.0/"));
+  assert_false (ip_in_cidr ("192.168.1.1", "192.168.1.0/abc"));
+  assert_false (ip_in_cidr ("2001:db8::1", "2001:db8::/129"));
+  assert_false (ip_in_cidr (NULL, "192.168.1.0/24"));
+  assert_false (ip_in_cidr ("192.168.1.1", NULL));
+}
+
+Ensure (credentials, compare_cidrs_orders_by_size)
+{
+  assert_equal (compare_cidrs ("10.0.0.0/8", "10.0.0.0/24"), 1);
+  assert_equal (compare_cidrs ("10.0.0.0/24", "10.0.0.0/8"), -1);
+  assert_equal (compare_cidrs ("10.0.0.0/24", "192.168.0.0/24"), 0);
+  assert_equal (compare_cidrs ("2001:db8::/32", "2001:db8::/64"), 1);
+  assert_equal (compare_cidrs ("2001:db8::/120", "2001:db8::/64"), -1);
+  assert_equal (compare_cidrs ("2001:db8::/64", "2001:db9::/64"), 0);
+  assert_equal (compare_cidrs ("10.0.0.0/24", "10.0.0.0"), -2);
+  assert_equal (compare_cidrs ("bad/24", "10.0.0.0/24"), -2);
+  assert_equal (compare_cidrs (NULL, "10.0.0.0/24"), -2);
+}
+
+Ensure (credentials, compare_range_and_cidr_compares_address_count)
+{
+  // range bigger than the cidr
+  assert_equal (compare_range_and_cidr ("10.0.0.0-10.0.1.255", "10.0.0.0/24"),
+                1);
+  // range smaller than the cidr
+  assert_equal (compare_range_and_cidr ("10.0.0.1-10.0.0.10", "10.0.0.0/24"),
+                0);
+  // same size is not "strictly more"
+  assert_equal (compare_range_and_cidr ("10.0.0.0-10.0.0.255", "10.0.0.0/24"),
+                0);
+  // short range format
+  assert_equal (compare_range_and_cidr ("10.0.0.1-10", "10.0.0.0/24"), 0);
+
+  assert_equal (
+    compare_range_and_cidr ("2001:db8::1-2001:db8::1:0", "2001:db8::/120"), 1);
+  assert_equal (compare_range_and_cidr ("2001:db8::1-ff", "2001:db8::/120"), 0);
+
+  // family mismatch and invalid input
+  assert_equal (compare_range_and_cidr ("10.0.0.1-10.0.0.10", "2001:db8::/120"),
+                -1);
+  assert_equal (compare_range_and_cidr ("10.0.0.1", "10.0.0.0/24"), -1);
+  assert_equal (compare_range_and_cidr ("10.0.0.1-10.0.0.10", "10.0.0.0"), -1);
+}
+
+Ensure (credentials, compare_ranges_orders_by_size)
+{
+  assert_equal (compare_ranges ("10.0.0.1-10.0.0.10", "10.0.0.1-5"), 1);
+  assert_equal (compare_ranges ("10.0.0.1-5", "10.0.0.1-10.0.0.10"), -1);
+  assert_equal (compare_ranges ("10.0.0.1-10", "10.0.1.1-10"), 0);
+  assert_equal (compare_ranges ("::1-ff", "::1-f"), 1);
+  assert_equal (
+    compare_ranges ("2001:db8::1-2001:db8::10", "2001:db8::1-2001:db8::10"), 0);
+
+  // family mismatch and invalid input
+  assert_equal (compare_ranges ("10.0.0.1-10", "::1-ff"), -2);
+  assert_equal (compare_ranges ("10.0.0.10-1", "10.0.0.1-10"), -2);
+  assert_equal (compare_ranges ("10.0.0.1", "10.0.0.1-10"), -2);
+  assert_equal (compare_ranges (NULL, "10.0.0.1-10"), -2);
+}
+
+Ensure (credentials, ip_equal_compares_by_value)
+{
+  assert_true (ip_equal ("10.0.0.1", "10.0.0.1"));
+  assert_false (ip_equal ("10.0.0.1", "10.0.0.2"));
+
+  assert_true (ip_equal ("2001:db8::1", "2001:0db8:0:0:0:0:0:1"));
+  assert_true (ip_equal ("2001:DB8::1", "2001:db8::1"));
+  assert_true (ip_equal ("::1", "0:0:0:0:0:0:0:1"));
+  assert_false (ip_equal ("2001:db8::1", "2001:db8::2"));
+
+  // IPv4-mapped IPv6 equals plain IPv4
+  assert_true (ip_equal ("::ffff:10.0.0.1", "10.0.0.1"));
+  assert_true (ip_equal ("10.0.0.1", "::ffff:a00:1"));
+  assert_false (ip_equal ("::ffff:10.0.0.1", "10.0.0.2"));
+  assert_false (ip_equal ("::10.0.0.1", "10.0.0.1"));
+
+  // invalid input and non-single-IP strings never match
+  assert_false (ip_equal ("10.0.0.0/24", "10.0.0.0/24"));
+  assert_false (ip_equal ("10.0.0.1-10", "10.0.0.1"));
+  assert_false (ip_equal ("host.example", "host.example"));
+  assert_false (ip_equal (NULL, "10.0.0.1"));
+  assert_false (ip_equal ("10.0.0.1", NULL));
+}
+
+static credential_t
+test_cred (char *hosts, enum host_type type, cred_host_t *host_list)
+{
+  credential_t cred = {0};
+
+  host_list->hosts = hosts;
+  host_list->type = type;
+  cred.host_list = host_list;
+  return cred;
+}
+
+Ensure (credentials, ip_match_without_preselected_credential)
+{
+  cred_host_t h;
+  credential_t cred;
+
+  cred = test_cred ("192.168.1.5", HOST_TYPE_IPV4, &h);
+  assert_true (ip_match (&cred, "192.168.1.5", NULL));
+  assert_false (ip_match (&cred, "192.168.1.6", NULL));
+
+  cred = test_cred ("192.168.1.0/24", HOST_TYPE_CIDR_BLOCK, &h);
+  assert_true (ip_match (&cred, "192.168.1.77", NULL));
+  assert_false (ip_match (&cred, "192.168.2.77", NULL));
+
+  cred = test_cred ("192.168.1.1-192.168.1.10", HOST_TYPE_RANGE_LONG, &h);
+  assert_true (ip_match (&cred, "192.168.1.5", NULL));
+  assert_false (ip_match (&cred, "192.168.1.11", NULL));
+
+  cred = test_cred ("192.168.1.1-10", HOST_TYPE_RANGE_SHORT, &h);
+  assert_true (ip_match (&cred, "192.168.1.5", NULL));
+  assert_false (ip_match (&cred, "192.168.1.11", NULL));
+
+  cred = test_cred ("2001:db8::/32", HOST_TYPE_CIDR6_BLOCK, &h);
+  assert_true (ip_match (&cred, "2001:db8::1", NULL));
+  assert_false (ip_match (&cred, "2001:db9::1", NULL));
+
+  cred = test_cred ("2001:db8::1-2001:db8::10", HOST_TYPE_RANGE6_LONG, &h);
+  assert_true (ip_match (&cred, "2001:db8::5", NULL));
+  assert_false (ip_match (&cred, "2001:db8::11", NULL));
+
+  cred = test_cred ("::1-ff", HOST_TYPE_RANGE6_SHORT, &h);
+  assert_true (ip_match (&cred, "::10", NULL));
+  assert_false (ip_match (&cred, "::100", NULL));
+}
+
+Ensure (credentials, ip_match_ipv6_in_different_notation)
+{
+  cred_host_t h;
+  credential_t cred = test_cred ("2001:0db8:0:0:0:0:0:1", HOST_TYPE_IPV6, &h);
+
+  assert_true (ip_match (&cred, "2001:db8::1", NULL));
+  assert_false (ip_match (&cred, "2001:db8::2", NULL));
+}
+
+Ensure (credentials, ip_match_invalid_data)
+{
+  cred_host_t h = {0};
+  credential_t cred = {0};
+
+  assert_false (ip_match (NULL, "192.168.1.5", NULL));
+  // no host list
+  assert_false (ip_match (&cred, "192.168.1.5", NULL));
+  // host list without hosts
+  cred.host_list = &h;
+  assert_false (ip_match (&cred, "192.168.1.5", NULL));
+
+  cred = test_cred ("192.168.1.5", HOST_TYPE_IPV4, &h);
+  assert_false (ip_match (&cred, NULL, NULL));
+}
+
+Ensure (credentials, ip_match_keeps_preselected_ip)
+{
+  cred_host_t h;
+  cred_host_t pre_v4 = {"192.168.1.5", HOST_TYPE_IPV4, 0};
+  cred_host_t pre_v6 = {"2001:db8::1", HOST_TYPE_IPV6, 0};
+  credential_t cred;
+
+  cred = test_cred ("192.168.1.5", HOST_TYPE_IPV4, &h);
+  assert_false (ip_match (&cred, "192.168.1.5", &pre_v4));
+
+  cred = test_cred ("192.168.1.0/24", HOST_TYPE_CIDR_BLOCK, &h);
+  assert_false (ip_match (&cred, "192.168.1.5", &pre_v4));
+
+  cred = test_cred ("2001:db8::/32", HOST_TYPE_CIDR6_BLOCK, &h);
+  assert_false (ip_match (&cred, "2001:db8::1", &pre_v6));
+}
+
+Ensure (credentials, ip_match_exact_ip_beats_cidr_and_range)
+{
+  cred_host_t h;
+  cred_host_t pre_cidr = {"192.168.1.0/30", HOST_TYPE_CIDR_BLOCK, 0};
+  cred_host_t pre_range = {"192.168.1.5-192.168.1.6", HOST_TYPE_RANGE_LONG, 0};
+  credential_t cred = test_cred ("192.168.1.5", HOST_TYPE_IPV4, &h);
+
+  assert_true (ip_match (&cred, "192.168.1.5", &pre_cidr));
+  assert_true (ip_match (&cred, "192.168.1.5", &pre_range));
+}
+
+Ensure (credentials, ip_match_prefers_more_specific_cidr)
+{
+  cred_host_t h;
+  cred_host_t pre_wide = {"10.0.0.0/8", HOST_TYPE_CIDR_BLOCK, 0};
+  cred_host_t pre_narrow = {"10.1.0.0/16", HOST_TYPE_CIDR_BLOCK, 0};
+  credential_t cred;
+
+  // narrower cidr replaces the wider one
+  cred = test_cred ("10.1.0.0/16", HOST_TYPE_CIDR_BLOCK, &h);
+  assert_true (ip_match (&cred, "10.1.2.3", &pre_wide));
+  // wider cidr does not replace the narrower one
+  cred = test_cred ("10.0.0.0/8", HOST_TYPE_CIDR_BLOCK, &h);
+  assert_false (ip_match (&cred, "10.1.2.3", &pre_narrow));
+  // same size does not replace (first one wins)
+  cred = test_cred ("10.1.0.0/16", HOST_TYPE_CIDR_BLOCK, &h);
+  assert_false (ip_match (&cred, "10.1.2.3", &pre_narrow));
+  // a cidr not containing the host never replaces
+  cred = test_cred ("10.9.0.0/16", HOST_TYPE_CIDR_BLOCK, &h);
+  assert_false (ip_match (&cred, "10.1.2.3", &pre_wide));
+
+  // same for IPv6
+  cred_host_t pre_wide6 = {"2001:db8::/32", HOST_TYPE_CIDR6_BLOCK, 0};
+  cred = test_cred ("2001:db8::/64", HOST_TYPE_CIDR6_BLOCK, &h);
+  assert_true (ip_match (&cred, "2001:db8::1", &pre_wide6));
+  cred_host_t pre_narrow6 = {"2001:db8::/64", HOST_TYPE_CIDR6_BLOCK, 0};
+  cred = test_cred ("2001:db8::/32", HOST_TYPE_CIDR6_BLOCK, &h);
+  assert_false (ip_match (&cred, "2001:db8::1", &pre_narrow6));
+}
+
+Ensure (credentials, ip_match_prefers_more_specific_range)
+{
+  cred_host_t h;
+  cred_host_t pre_wide = {"10.0.0.1-10.0.0.100", HOST_TYPE_RANGE_LONG, 0};
+  cred_host_t pre_narrow = {"10.0.0.1-10", HOST_TYPE_RANGE_SHORT, 0};
+  credential_t cred;
+
+  cred = test_cred ("10.0.0.1-10", HOST_TYPE_RANGE_SHORT, &h);
+  assert_true (ip_match (&cred, "10.0.0.5", &pre_wide));
+  cred = test_cred ("10.0.0.1-10.0.0.100", HOST_TYPE_RANGE_LONG, &h);
+  assert_false (ip_match (&cred, "10.0.0.5", &pre_narrow));
+  // same size does not replace
+  cred = test_cred ("10.0.0.2-11", HOST_TYPE_RANGE_SHORT, &h);
+  assert_false (ip_match (&cred, "10.0.0.5", &pre_narrow));
+  // a range not containing the host never replaces
+  cred = test_cred ("10.0.0.20-30", HOST_TYPE_RANGE_SHORT, &h);
+  assert_false (ip_match (&cred, "10.0.0.5", &pre_wide));
+}
+
+Ensure (credentials, ip_match_cidr_versus_range)
+{
+  cred_host_t h;
+  // 256 addresses
+  cred_host_t pre_cidr = {"10.0.0.0/24", HOST_TYPE_CIDR_BLOCK, 0};
+  // 10 addresses
+  cred_host_t pre_small_range = {"10.0.0.1-10", HOST_TYPE_RANGE_SHORT, 0};
+  // 512 addresses
+  cred_host_t pre_big_range = {"10.0.0.0-10.0.1.255", HOST_TYPE_RANGE_LONG, 0};
+  credential_t cred;
+
+  // cidr replaces a bigger range
+  cred = test_cred ("10.0.0.0/24", HOST_TYPE_CIDR_BLOCK, &h);
+  assert_true (ip_match (&cred, "10.0.0.5", &pre_big_range));
+  // cidr does not replace a smaller range
+  assert_false (ip_match (&cred, "10.0.0.5", &pre_small_range));
+
+  // range replaces a bigger cidr
+  cred = test_cred ("10.0.0.1-10", HOST_TYPE_RANGE_SHORT, &h);
+  assert_true (ip_match (&cred, "10.0.0.5", &pre_cidr));
+  // range does not replace a smaller cidr
+  cred = test_cred ("10.0.0.0-10.0.1.255", HOST_TYPE_RANGE_LONG, &h);
+  assert_false (ip_match (&cred, "10.0.0.5", &pre_cidr));
+}
+
+int
+main (int argc, char **argv)
+{
+  int ret;
+  TestSuite *suite;
+
+  suite = create_test_suite ();
+
+  add_test_with_context (suite, credentials,
+                         ip_in_range_matches_long_and_short_ranges);
+  add_test_with_context (suite, credentials, ip_in_range_rejects_invalid_input);
+  add_test_with_context (suite, credentials, ip_in_cidr_matches_ipv4_and_ipv6);
+  add_test_with_context (suite, credentials, ip_in_cidr_rejects_invalid_input);
+  add_test_with_context (suite, credentials, compare_cidrs_orders_by_size);
+  add_test_with_context (suite, credentials,
+                         compare_range_and_cidr_compares_address_count);
+  add_test_with_context (suite, credentials, compare_ranges_orders_by_size);
+  add_test_with_context (suite, credentials, ip_equal_compares_by_value);
+  add_test_with_context (suite, credentials,
+                         ip_match_without_preselected_credential);
+  add_test_with_context (suite, credentials,
+                         ip_match_ipv6_in_different_notation);
+  add_test_with_context (suite, credentials, ip_match_invalid_data);
+  add_test_with_context (suite, credentials, ip_match_keeps_preselected_ip);
+  add_test_with_context (suite, credentials,
+                         ip_match_exact_ip_beats_cidr_and_range);
+  add_test_with_context (suite, credentials,
+                         ip_match_prefers_more_specific_cidr);
+  add_test_with_context (suite, credentials,
+                         ip_match_prefers_more_specific_range);
+  add_test_with_context (suite, credentials, ip_match_cidr_versus_range);
+
+  if (argc > 1)
+    ret = run_single_test (suite, argv[1], create_text_reporter ());
+  else
+    ret = run_test_suite (suite, create_text_reporter ());
+
+  destroy_test_suite (suite);
+
+  return ret;
+}
