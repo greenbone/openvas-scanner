@@ -42,6 +42,9 @@ compare_range_and_cidr (const char *range_str, const char *cidr_str);
 static int
 compare_ranges (const char *range_a, const char *range_b);
 
+static int
+ip_equal (const char *ip_a, const char *ip_b);
+
 #undef G_LOG_DOMAIN
 /**
  * @brief GLib logging domain.
@@ -862,7 +865,7 @@ ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre_select_cred)
   cred_h = cred->host_list;
 
   // Direct ip match
-  if (!g_strcmp0 (cred_h->hosts, ip_str))
+  if (ip_equal (cred_h->hosts, ip_str))
     return 1;
 
   if (pre_select_cred != NULL)
@@ -1243,6 +1246,32 @@ parse_ip (const char *ip_str, int *out_family, uint128_custom_t *out_val)
     }
 
   return 0;
+}
+
+/* Compares two IP strings by value, so different textual representations of
+ * the same IPv6 address (and IPv4-mapped IPv6 addresses) are equal. */
+static int
+ip_equal (const char *ip_a, const char *ip_b)
+{
+  int fam_a, fam_b;
+  uint128_custom_t val_a, val_b;
+
+  if (!parse_ip (ip_a, &fam_a, &val_a) || !parse_ip (ip_b, &fam_b, &val_b))
+    return 0;
+
+  // Normalize IPv4-mapped IPv6 (::ffff:a.b.c.d) to plain IPv4.
+  if (fam_a == AF_INET6 && val_a.hi == 0 && (val_a.lo >> 32) == 0xFFFFULL)
+    {
+      fam_a = AF_INET;
+      val_a.lo &= 0xFFFFFFFFULL;
+    }
+  if (fam_b == AF_INET6 && val_b.hi == 0 && (val_b.lo >> 32) == 0xFFFFULL)
+    {
+      fam_b = AF_INET;
+      val_b.lo &= 0xFFFFFFFFULL;
+    }
+
+  return fam_a == fam_b && u128_cmp (val_a, val_b) == 0;
 }
 
 static int
