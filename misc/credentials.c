@@ -877,7 +877,8 @@ ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre_select_cred)
     return 0;
   cred_h = cred->host_list;
 
-  // Direct ip match
+  // Direct ip match . Above we checked that preselected
+  // does not stores an IP direct match, so we store this.
   if (ip_equal (cred_h->hosts, ip_str))
     return 1;
 
@@ -886,13 +887,17 @@ ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre_select_cred)
       pre_is_cidr = pre_select_cred->type == HOST_TYPE_CIDR6_BLOCK
                     || pre_select_cred->type == HOST_TYPE_CIDR_BLOCK;
       pre_is_range = pre_select_cred->type == HOST_TYPE_RANGE6_LONG
-                     || pre_select_cred->type == HOST_TYPE_RANGE_LONG;
+                     || pre_select_cred->type == HOST_TYPE_RANGE_LONG
+                     || pre_select_cred->type == HOST_TYPE_RANGE_SHORT
+                     || pre_select_cred->type == HOST_TYPE_RANGE6_SHORT;
     }
 
   new_is_cidr = cred_h->type == HOST_TYPE_CIDR6_BLOCK
                 || cred_h->type == HOST_TYPE_CIDR_BLOCK;
   new_is_range = cred_h->type == HOST_TYPE_RANGE6_LONG
-                 || cred_h->type == HOST_TYPE_RANGE_LONG;
+                 || cred_h->type == HOST_TYPE_RANGE_LONG
+                 || cred_h->type == HOST_TYPE_RANGE_SHORT
+                 || cred_h->type == HOST_TYPE_RANGE6_SHORT;
 
   // check if it is a cidr and if the ip is present
   if (new_is_cidr && ip_in_cidr (ip_str, cred_h->hosts))
@@ -907,7 +912,7 @@ ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre_select_cred)
   // Check if the new credential host matches better than the one stored in
   // preselected.
   if (cidr_match && pre_is_cidr // new cidr is better than pre cidr
-      && compare_cidrs (pre_select_cred->hosts, cred_h->hosts) == -1)
+      && compare_cidrs (pre_select_cred->hosts, cred_h->hosts) == 1)
     return 1;
   else if (cidr_match && pre_is_range // new cidr is better than pre range
            && compare_range_and_cidr (pre_select_cred->hosts, cred_h->hosts)
