@@ -20,7 +20,7 @@ use sqlx::{
 
 use crate::config::{DBLocation, SqliteConfiguration};
 use crate::crypt::{Crypt, Crypter, Encrypted};
-use crate::database::dao::{DAOError, DAOHandler, DBViolation, InfrastructureReason};
+use crate::database::dao::{DAOError, DBViolation, InfrastructureReason};
 
 pub mod cis;
 pub mod results;
@@ -28,7 +28,6 @@ pub mod scan_storage;
 pub mod scans;
 pub mod vts;
 
-pub type DataBase = SqlitePool;
 pub type TxSession<'a> = Session<'a, Transaction<'a, Sqlite>>;
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
@@ -260,32 +259,6 @@ impl<'a> Session<'a, PoolConnection<Sqlite>> {
 impl<'a> Session<'a, Transaction<'a, Sqlite>> {
     pub async fn commit(self) -> Result<(), sqlx::Error> {
         self.conn.commit().await
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct OpenVASDDB<'o, T> {
-    pub input: T,
-    pub pool: &'o DataBase,
-}
-
-impl<'o, T> OpenVASDDB<'o, T> {
-    pub fn new(pool: &'o DataBase, input: T) -> OpenVASDDB<'o, T> {
-        OpenVASDDB { input, pool }
-    }
-}
-
-impl<'o, T> DAOHandler<&'o DataBase, T> for OpenVASDDB<'o, T> {
-    fn db(&self) -> &'o DataBase {
-        self.pool
-    }
-
-    fn input(&self) -> &T {
-        &self.input
-    }
-
-    fn inner(self) -> (&'o DataBase, T) {
-        (self.pool, self.input)
     }
 }
 
