@@ -7,13 +7,11 @@ use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use crate::api::{error::ApiError, stream::StreamResult};
 // use crate::container_image_scanner::DBScan;
-use crate::database::dao::{Fetch, StreamFetch};
 use crate::database::sqlite::SqliteDatabase;
-use crate::database::sqlite::results::DBResults;
 use crate::scans::scheduling::{self, Message};
 use crate::vts::PluginFetcher;
 
-use futures::{StreamExt, TryStreamExt};
+use futures::StreamExt;
 use scannerlib::models::{self, FeedState, Phase, VTData};
 use tokio::sync::mpsc::Sender;
 
