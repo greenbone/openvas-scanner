@@ -9,27 +9,26 @@ shopt -u patsub_replacement
 
 print_progress() {
     cfiles=$((cfiles + 1))
-    # echo -ne "\033[2K"
     terminal_width=$(tput cols)
     bar_width=$((terminal_width - 7))
     percent=$((100 * cfiles / nfiles))
     progress=$((percent * bar_width / 100))
     empty=$((bar_width - progress))
-    echo -ne "["
+    echo -ne "[" >&2
     for ((i=0; i<progress; i++))
     do
-        echo -ne "▇"
+        echo -ne "▇" >&2
     done
     for ((i=0; i<empty; i++))
     do
-        echo -ne " "
+        echo -ne " " >&2
     done
-    echo -ne "]$percent%"
+    echo -ne "]$percent%" >&2
     if [ $cfiles == $nfiles ]
     then
-        echo -ne "\nDone\n"
+        echo -ne "\ndone.\n" >&2
     else
-        echo -ne "\r"
+        echo -ne "\r" >&2
     fi
 }
 
