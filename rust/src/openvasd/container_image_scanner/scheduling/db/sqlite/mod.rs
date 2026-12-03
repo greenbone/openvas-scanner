@@ -47,27 +47,28 @@ pub mod tests {
     use sqlx::{query, query_as, query_scalar};
 
     use crate::{
+        config::SqliteConfiguration,
         container_image_scanner::{MIGRATOR, scheduling::db::scan::DBScan},
-        crypt::{Crypt, Encrypted},
+        crypt::{Crypt, Crypter, Encrypted},
         database::{
             dao::RetryExec,
-            sqlite::{SqliteDatabase, tests::create_test_pool},
+            sqlite::{
+                SqliteDatabase,
+                tests::{create_test_pool, create_test_pool_at},
+            },
         },
     };
 
     pub async fn create_pool() -> Arc<SqliteDatabase> {
-        create_test_pool("container-image-scanner", &MIGRATOR, None).await
-    }
-
-    pub async fn create_pool_with_version(version: i64) -> Arc<SqliteDatabase> {
-        create_test_pool("container-image-scanner", &MIGRATOR, Some(version)).await
+        create_test_pool("container-image-scanner", &MIGRATOR).await
     }
 
     #[tokio::test]
     async fn test_migration() {
         // run all but the latest database migration
-        let pool = create_pool_with_version(20260227095952).await;
-        let mut conn = pool.conn().await.unwrap();
+        let pool =
+            create_test_pool_at("container-image-scanner", &MIGRATOR, 20260227095952).await;
+        let mut conn = pool.acquire().await.unwrap();
 
         let id = query("INSERT INTO client_scan_map (scan_id, client_id) VALUES (?, ?)")
             .bind("scan1")
@@ -106,6 +107,10 @@ pub mod tests {
         assert_eq!(client_id, "client1");
 
         let encrypted: Encrypted = Encrypted::try_from(auth_data).unwrap();
+        // settings exists only after the full migration, so the crypter can be created now
+        let crypter = Crypter::from_config(&SqliteConfiguration::default(), &pool)
+            .await
+            .unwrap();
         let auth_data = crypter.decrypt(encrypted).await.unwrap();
         let credentials = serde_json::from_slice::<Vec<models::Credential>>(&auth_data).unwrap();
 
@@ -127,7 +132,7 @@ pub mod tests {
     #[tokio::test]
     async fn status_failed() {
         let db = create_pool().await;
-        let mut conn = db.conn().await.unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
 
         let scan_id = "itsamemario";
         let client_id = "Roehrich";
@@ -140,7 +145,7 @@ pub mod tests {
             .last_insert_rowid();
 
         // TODO: replace
-        DBScan::new(&pool, Phase::Succeeded)
+        DBScan::new(&db.pool(), Phase::Succeeded)
             .retry_exec()
             .await
             .unwrap();

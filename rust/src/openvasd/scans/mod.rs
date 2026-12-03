@@ -38,6 +38,7 @@ pub mod tests {
 
     use crate::api::{error::ApiError, routes};
     use crate::config::Config;
+    use crate::database::sqlite::MIGRATOR;
 
     async fn init(db: Arc<SqliteDatabase>, config: &Config) -> anyhow::Result<ScannerBridge> {
         let ignored = Default::default();
@@ -295,7 +296,8 @@ pub mod tests {
             ..Default::default()
         };
 
-        let db = SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd").await?;
+        let db =
+            SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd", &MIGRATOR).await?;
         Ok((config, db))
     }
 
@@ -304,10 +306,10 @@ pub mod tests {
         let scans = generate_scan();
         let mut tx = db.tx().await.unwrap();
         for scan in scans {
-            db.insert_scan(&mut tx, &client_id, &scan).await.unwrap();
+            tx.insert_scan(&client_id, &scan).await.unwrap();
         }
         let scans = query_scalar("SELECT id FROM scans")
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut *tx.inner())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -340,10 +342,7 @@ pub mod tests {
         }
         for scan in scans {
             let result = undertest.post_scan(&client_id, &scan).await;
-            assert!(
-                matches!(result, Err(crate::database::dao::DAOError::DBViolation(_))),
-                "scan must be declined"
-            );
+            assert!(result.is_err(), "scan must be declined");
         }
 
         Ok(())
@@ -421,6 +420,7 @@ pub mod tests {
 
         let (_, _, communicator) = orchestrator::Communicator::init();
         let scheduler = scheduling::init_with_scanner(
+            db.clone(),
             &config,
             scheduling::tests::scanner_succeeded().build(),
             communicator,

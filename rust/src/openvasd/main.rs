@@ -23,12 +23,15 @@ use api::Authentication;
 use config::Config;
 use scannerlib::utils::version::show_version;
 
-use crate::{api::ApiConfig, database::sqlite::SqliteDatabase};
+use crate::{
+    api::ApiConfig,
+    database::sqlite::{MIGRATOR, SqliteDatabase},
+};
 
 /// Initializes all dependencies required to serve the API.
 pub async fn init_api(config: Config) -> Result<ApiConfig> {
     let notus = notus::init(&config);
-    let db = SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd").await?;
+    let db = SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd", &MIGRATOR).await?;
     let (sender, feed) = vts::init(db.clone(), &config).await;
     let scanner = scans::init(db.clone(), &config, sender).await?;
     let image_scanner =

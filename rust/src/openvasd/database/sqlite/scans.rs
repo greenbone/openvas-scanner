@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later WITH x11vnc-openssl-exception
 
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::DerefMut};
 
 use futures::{StreamExt, stream};
 use scannerlib::models::{self, AliveTestMethods};
@@ -10,7 +10,6 @@ use sqlx::{
     Connection, Row, Sqlite, SqliteConnection, SqlitePool, query, query_scalar, sqlite::SqliteRow,
 };
 
-use super::Transaction;
 use crate::{
     api::InternalIdentifier,
     crypt::{self, Crypt, Encrypted},
@@ -83,8 +82,11 @@ fn row_to_models_status(
     }
 }
 
-impl super::SqliteDatabase {
-    pub async fn id_to_oid<T>(&self, tx: &mut SqliteConnection, id: T) -> anyhow::Result<i64>
+impl<'a, C> super::Session<'a, C>
+where
+    C: DerefMut<Target = SqliteConnection> + Send,
+{
+    pub async fn id_to_oid<T>(&mut self, id: T) -> anyhow::Result<i64>
     where
         T: Into<ScanIdentifier>,
     {
@@ -100,20 +102,19 @@ impl super::SqliteDatabase {
             }
         };
 
-        query.fetch_one(tx).await.map_err(|e| e.into())
+        query.fetch_one(&mut *self.conn).await.map_err(|e| e.into())
     }
 
-    pub async fn oid_to_id(&self, tx: &mut Transaction<'_>, oid: i64) -> anyhow::Result<String> {
+    pub async fn oid_to_id(&mut self, oid: i64) -> anyhow::Result<String> {
         let scan_id = sqlx::query_scalar("SELECT scan_id from scans WHERE id = ?")
             .bind(oid)
-            .fetch_one(&mut **tx)
+            .fetch_one(&mut *self.conn)
             .await?;
         Ok(scan_id)
     }
 
     pub(super) async fn insert_generic_scan(
-        &self,
-        tx: &mut SqliteConnection,
+        &mut self,
         client_id: &str,
         scan: &models::Scan,
     ) -> anyhow::Result<i64> {
@@ -121,7 +122,7 @@ impl super::SqliteDatabase {
             .bind(&scan.scan_id)
             .bind(client_id)
             .bind(self.encrypt(&scan.target.credentials).await?)
-            .execute(&mut *tx)
+            .execute(&mut *self.conn)
             .await?
             .last_insert_rowid();
 
@@ -141,7 +142,7 @@ impl super::SqliteDatabase {
         }
 
         insert_values_chunked(
-            &mut *tx,
+            &mut *self.conn,
             "INSERT INTO preferences (id, key, value)",
             |mut b, pref| {
                 b.push_bind(scan_oid)
@@ -157,16 +158,15 @@ impl super::SqliteDatabase {
     }
 
     pub async fn insert_scan(
-        &self,
-        tx: &mut SqliteConnection,
+        &mut self,
         client_id: &str,
         scan: &models::Scan,
     ) -> anyhow::Result<i64> {
-        let scan_oid = self.insert_generic_scan(tx, client_id, scan).await?;
+        let scan_oid = self.insert_generic_scan(client_id, scan).await?;
 
         if !scan.vts.is_empty() {
             insert_values_chunked(
-                &mut *tx,
+                &mut *self.conn,
                 "INSERT OR REPLACE INTO vts (id, vt)",
                 |mut b, vt| {
                     b.push_bind(scan_oid).push_bind(&vt.oid);
@@ -183,7 +183,7 @@ impl super::SqliteDatabase {
                 .collect::<Vec<_>>();
 
             insert_values_chunked(
-                &mut *tx,
+                &mut *self.conn,
                 "INSERT INTO vt_parameters (id, vt, param_id, param_value)",
                 |mut b, (oid, param_id, param_value)| {
                     b.push_bind(scan_oid)
@@ -198,7 +198,7 @@ impl super::SqliteDatabase {
         }
 
         insert_values_chunked(
-            &mut *tx,
+            &mut *self.conn,
             "INSERT INTO hosts (id, host)",
             |mut b, host| {
                 b.push_bind(scan_oid).push_bind(host);
@@ -208,7 +208,7 @@ impl super::SqliteDatabase {
         )
         .await?;
         insert_values_chunked(
-            &mut *tx,
+            &mut *self.conn,
             "INSERT INTO resolved_hosts (id, original_host, resolved_host, kind, scan_status)",
             |mut b, host| {
                 //TODO: check host if ip v4, v6, dns or oci ... for now it doesn't matter.
@@ -238,7 +238,7 @@ impl super::SqliteDatabase {
             .collect::<Vec<_>>();
 
         insert_values_chunked(
-            &mut *tx,
+            &mut *self.conn,
             "INSERT INTO ports (id, protocol, start, end, alive)",
             |mut b, (protocol, range, alive)| {
                 b.push_bind(scan_oid)
@@ -256,7 +256,7 @@ impl super::SqliteDatabase {
         .await?;
 
         insert_values_chunked(
-            &mut *tx,
+            &mut *self.conn,
             "INSERT INTO alive_methods (id, method)",
             |mut b, method| {
                 b.push_bind(scan_oid).push_bind(method.as_ref());
@@ -268,11 +268,7 @@ impl super::SqliteDatabase {
         Ok(scan_oid)
     }
 
-    pub async fn get_scan(
-        &self,
-        tx: &mut SqliteConnection,
-        id: ScanIdentifier,
-    ) -> anyhow::Result<models::Scan> {
+    pub async fn get_scan(&mut self, id: ScanIdentifier) -> anyhow::Result<models::Scan> {
         fn rows_to_ports(ports: Vec<SqliteRow>) -> Vec<models::Port> {
             let mut tcp = Vec::with_capacity(ports.len());
             let mut udp = Vec::with_capacity(ports.len());
@@ -307,30 +303,30 @@ impl super::SqliteDatabase {
             ]
         }
 
-        let scan_oid = self.id_to_oid(&mut *tx, id).await?;
+        let scan_oid = self.id_to_oid(id).await?;
         let scan_row = sqlx::query(
             "SELECT id, scan_id, created_at, start_time, end_time, auth_data FROM scans WHERE id = ?"
             )
             .bind(scan_oid)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *self.conn)
             .await?;
         let scan_oid: i64 = scan_row.get::<i64, _>("id");
 
         let preferences: Vec<models::ScanPreference> =
             sqlx::query_as("SELECT key, value FROM preferences WHERE id = ?")
                 .bind(scan_oid)
-                .fetch_all(&mut *tx)
+                .fetch_all(&mut *self.conn)
                 .await?;
 
         let ports = query("SELECT protocol, start, end FROM ports WHERE id = ? AND alive = 0")
             .bind(scan_oid)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut *self.conn)
             .await?;
         let ports = rows_to_ports(ports);
         let alive_test_ports =
             query("SELECT protocol, start, end FROM ports WHERE id = ? AND alive = 1")
                 .bind(scan_oid)
-                .fetch_all(&mut *tx)
+                .fetch_all(&mut *self.conn)
                 .await?;
 
         let alive_test_ports = rows_to_ports(alive_test_ports);
@@ -344,12 +340,12 @@ impl super::SqliteDatabase {
 
         let hosts: Vec<String> = query_scalar("SELECT host FROM hosts WHERE id = ?")
             .bind(scan_oid)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut *self.conn)
             .await?;
 
         let oids = query_scalar("SELECT vt FROM vts WHERE id = ?")
             .bind(scan_oid)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut *self.conn)
             .await?;
 
         let mut vts = Vec::with_capacity(oids.len());
@@ -359,7 +355,7 @@ impl super::SqliteDatabase {
             )
             .bind(scan_oid)
             .bind(&oid)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut *self.conn)
             .await?;
             vts.push(models::VT { oid, parameters });
         }
@@ -368,7 +364,7 @@ impl super::SqliteDatabase {
         let alive_methods: Vec<String> =
             query_scalar("SELECT method FROM alive_methods WHERE id = ?")
                 .bind(scan_oid)
-                .fetch_all(&mut *tx)
+                .fetch_all(&mut *self.conn)
                 .await?;
         let alive_test_methods = alive_methods
             .iter()
@@ -376,7 +372,7 @@ impl super::SqliteDatabase {
             .collect::<Vec<_>>();
         let excluded_hosts = query_scalar("SELECT original_host FROM resolved_hosts WHERE id = ?")
             .bind(scan_oid)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut *self.conn)
             .await?;
         let scan_id = scan_row.get::<String, _>("scan_id");
         let auth_data = scan_row.get::<String, _>("auth_data");
@@ -407,20 +403,20 @@ impl super::SqliteDatabase {
         Ok(scan)
     }
 
-    pub async fn delete_scan(&self, tx: &mut SqliteConnection, oid: i64) -> anyhow::Result<()> {
+    pub async fn delete_scan(&mut self, oid: i64) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM scans WHERE id = ?")
             .bind(oid)
-            .execute(&mut *tx)
+            .execute(&mut *self.conn)
             .await?;
         Ok(())
     }
 
-    pub async fn postpone_scan(&self, tx: &mut SqliteConnection, id: i64) -> anyhow::Result<bool> {
+    pub async fn postpone_scan(&mut self, id: i64) -> anyhow::Result<bool> {
         let affected = sqlx::query(
             "UPDATE scans SET status = 'requested', start_time = NULL WHERE id = ? AND status = 'running'",
         )
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *self.conn)
         .await?
         .rows_affected();
 
@@ -429,8 +425,7 @@ impl super::SqliteDatabase {
     }
 
     pub async fn change_scan_phase(
-        &self,
-        tx: &mut SqliteConnection,
+        &mut self,
         id: i64,
         from: &str,
         to: &str,
@@ -439,7 +434,7 @@ impl super::SqliteDatabase {
             .bind(to)
             .bind(from)
             .bind(id)
-            .execute(&mut *tx)
+            .execute(&mut *self.conn)
             .await?
             .rows_affected();
 
@@ -448,16 +443,11 @@ impl super::SqliteDatabase {
         Ok(affected > 0)
     }
 
-    pub async fn change_scan_phase_all(
-        &self,
-        tx: &mut SqliteConnection,
-        from: &str,
-        to: &str,
-    ) -> anyhow::Result<usize> {
+    pub async fn change_scan_phase_all(&mut self, from: &str, to: &str) -> anyhow::Result<usize> {
         let affected = sqlx::query("UPDATE scans SET status = ? WHERE status = ?")
             .bind(to)
             .bind(from)
-            .execute(&mut *tx)
+            .execute(&mut *self.conn)
             .await?
             .rows_affected();
 
@@ -467,8 +457,7 @@ impl super::SqliteDatabase {
     }
 
     pub async fn get_scans_in_state(
-        &self,
-        tx: &mut SqliteConnection,
+        &mut self,
         state: &str,
         limit: Option<i64>,
     ) -> anyhow::Result<Vec<i64>> {
@@ -476,24 +465,20 @@ impl super::SqliteDatabase {
             sqlx::query_scalar("SELECT id FROM scans WHERE status = ? LIMIT ?")
                 .bind(state)
                 .bind(limit.unwrap_or(-1))
-                .fetch_all(&mut *tx)
+                .fetch_all(&mut *self.conn)
                 .await?;
 
         Ok(scan_ids)
     }
 
-    pub async fn scan_get_status(
-        &self,
-        tx: &mut SqliteConnection,
-        oid: i64,
-    ) -> anyhow::Result<models::Status> {
+    pub async fn scan_get_status(&mut self, oid: i64) -> anyhow::Result<models::Status> {
         let status_row = sqlx::query(r#"
             SELECT created_at, start_time, end_time, host_dead, host_alive, host_queued, host_excluded, host_all, status
             FROM scans
             WHERE id = ?
             "#)
             .bind(oid)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *self.conn)
             .await?;
 
         let host_scanning_rows = sqlx::query_as(
@@ -504,7 +489,7 @@ impl super::SqliteDatabase {
                 "#,
         )
         .bind(oid)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut *self.conn)
         .await?;
 
         let result = row_to_models_status(status_row, host_scanning_rows);
@@ -512,8 +497,7 @@ impl super::SqliteDatabase {
     }
 
     pub async fn scan_update_status(
-        &self,
-        tx: &mut SqliteConnection,
+        &mut self,
         id: i64,
         status: &models::Status,
     ) -> anyhow::Result<()> {
@@ -541,12 +525,12 @@ impl super::SqliteDatabase {
         .bind(host_info.all as i64)
         .bind(status.status.as_ref())
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *self.conn)
         .await?;
 
         sqlx::query("DELETE from host_scanning WHERE id = ?")
             .bind(id)
-            .execute(&mut *tx)
+            .execute(&mut *self.conn)
             .await?;
 
         if let Some(scanning) = host_info.scanning {
@@ -555,7 +539,7 @@ impl super::SqliteDatabase {
                     .bind(id)
                     .bind(h.clone())
                     .bind(p)
-                    .execute(&mut *tx)
+                    .execute(&mut *self.conn)
                     .await?;
             }
         };
@@ -563,16 +547,11 @@ impl super::SqliteDatabase {
         Ok(())
     }
 
-    pub async fn count_scans_in_state(
-        &self,
-        tx: &mut SqliteConnection,
-        // tx: &mut Transaction<'_>,
-        state: &str,
-    ) -> anyhow::Result<usize> {
+    pub async fn count_scans_in_state(&mut self, state: &str) -> anyhow::Result<usize> {
         Ok(
             sqlx::query_scalar::<_, i64>("SELECT count(id) FROM scans WHERE status = ?")
                 .bind(state)
-                .fetch_one(tx)
+                .fetch_one(&mut *self.conn)
                 .await? as usize,
         )
     }

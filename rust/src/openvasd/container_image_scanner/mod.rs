@@ -28,8 +28,7 @@ pub async fn init(
     products: Arc<tokio::sync::RwLock<Notus>>,
     config: Config,
 ) -> anyhow::Result<ScannerBridge> {
-    let db = SqliteDatabase::init(&config.database, "container-image-scanner").await?;
-    MIGRATOR.run(&*db.pool()).await?;
+    let db = SqliteDatabase::init(&config.database, "container-image-scanner", &MIGRATOR).await?;
 
     let scheduler = Scheduler::init(config.into(), db.clone(), products);
     tokio::spawn(scheduler.run());
@@ -155,7 +154,7 @@ pub mod scans_utils {
             for _ in 0..rounds {
                 Scheduler::start_scans(
                     self.scheduler.config(),
-                    self.entry.crypter.clone(),
+                    self.entry.db.crypter().clone(),
                     conn.clone(),
                     self.scheduler.products(),
                 )
@@ -326,9 +325,12 @@ mod test {
             .await
             .expect("scans must be added");
         let result = entry.post_scan(CLIENT_ID, &scan).await;
+        let err = result.expect_err("expected duplicate id result");
         assert!(
-            matches!(result, Err(crate::database::dao::DAOError::DBViolation(_))),
-            "expected duplicate id result"
+            err.downcast_ref::<sqlx::Error>()
+                .and_then(|e| e.as_database_error())
+                .is_some_and(|e| e.is_unique_violation()),
+            "expected UNIQUE (client_id, scan_id) violation, got {err:#}"
         );
     }
 
@@ -443,7 +445,7 @@ mod test {
 
         let count: i64 = query_scalar("SELECT count(id) FROM scans WHERE id = ?")
             .bind(scan_id)
-            .fetch_one(&fakes.entry.pool)
+            .fetch_one(fakes.entry.db.pool())
             .await
             .expect("scan must be in the DB");
         assert_eq!(count, 0);

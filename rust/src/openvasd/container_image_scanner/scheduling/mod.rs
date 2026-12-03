@@ -356,7 +356,7 @@ impl Scheduler {
                     let products = self.products.clone();
                     let config = config.clone();
                     let conn = conn.clone();
-                    tokio::spawn(Self::start_scans(config, self.crypter.clone(), conn, products));
+                    tokio::spawn(Self::start_scans(config, self.db.crypter().clone(), conn, products));
                 }
                 else => {
                     debug!("Channel closed, good bye");

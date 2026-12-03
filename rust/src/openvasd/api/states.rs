@@ -94,7 +94,7 @@ impl ScannerBridge {
     pub async fn post_scan(&self, client_id: &str, scan: &models::Scan) -> anyhow::Result<i64> {
         let mut tx = self.db.tx().await?;
         let id = if self.is_container_image_scanner() {
-            self.db.insert_scan(&mut tx, client_id, scan).await
+            tx.insert_scan(client_id, scan).await
         } else {
             unimplemented!();
             // ScanDB::new(&self.pool, (self.crypter.as_ref(), client_id, scan))
@@ -122,26 +122,18 @@ impl ScannerBridge {
 
     /// Gets a scan with a given `scan_id` owned by the client with the given `client_id`.
     pub async fn get_scan(&self, client_id: &str, scan_id: &str) -> Result<models::Scan, ApiError> {
-        let mut r_tx = self.db.pool().begin().await.unwrap();
+        let mut tx = self.db.read_tx().await.unwrap();
 
         let scan = if self.is_container_image_scanner() {
-            self.db
-                .get_scan(
-                    &mut r_tx,
-                    (client_id.to_string(), scan_id.to_string()).into(),
-                )
+            tx.get_scan((client_id.to_string(), scan_id.to_string()).into())
                 .await
                 .unwrap()
         } else {
-            self.db
-                .get_cis_scan(
-                    &mut r_tx,
-                    (client_id.to_string(), scan_id.to_string()).into(),
-                )
+            tx.get_cis_scan((client_id.to_string(), scan_id.to_string()).into())
                 .await
                 .unwrap()
         };
-        r_tx.commit().await.unwrap();
+        tx.commit().await.unwrap();
 
         Ok(scan)
     }
@@ -153,28 +145,26 @@ impl ScannerBridge {
         scan_id: &str,
     ) -> Result<models::Status, ApiError> {
         let mut conn = self.db.conn().await.unwrap();
-        let oid = self
-            .db
-            .id_to_oid(&mut conn, (client_id.to_string(), scan_id.to_string()))
+        let oid = conn
+            .id_to_oid((client_id.to_string(), scan_id.to_string()))
             .await
             .unwrap();
-        let status = self.db.scan_get_status(&mut conn, oid).await.unwrap();
+        let status = conn.scan_get_status(oid).await.unwrap();
         Ok(status)
     }
 
     /// Deletes the scan with the given `scan_id` if it is not currently running.
     pub async fn delete_scan(&self, client_id: &str, scan_id: &str) -> Result<(), ApiError> {
         let mut tx = self.db.tx().await.unwrap();
-        let oid = self
-            .db
-            .id_to_oid(&mut tx, (client_id.to_string(), scan_id.to_string()))
+        let oid = tx
+            .id_to_oid((client_id.to_string(), scan_id.to_string()))
             .await
             .unwrap();
 
-        let status = self.db.scan_get_status(&mut tx, oid).await.unwrap();
+        let status = tx.scan_get_status(oid).await.unwrap();
 
         let res = if !status.is_running() {
-            self.db.delete_scan(&mut tx, oid).await.unwrap();
+            tx.delete_scan(oid).await.unwrap();
             Ok(())
         } else {
             Err(ApiError::ScanRunning)
@@ -193,12 +183,11 @@ impl ScannerBridge {
     ) -> Result<(), ApiError> {
         let mut tx = self.db.tx().await.unwrap();
 
-        let oid = self
-            .db
-            .id_to_oid(&mut tx, (client_id.to_string(), scan_id.to_string()))
+        let oid = tx
+            .id_to_oid((client_id.to_string(), scan_id.to_string()))
             .await
             .unwrap();
-        let status = self.db.scan_get_status(&mut tx, oid).await.unwrap();
+        let status = tx.scan_get_status(oid).await.unwrap();
 
         let msg = match action {
             models::Action::Start => match status.status {
@@ -272,5 +261,14 @@ impl ScannerBridge {
         //     .stream_fetch()
         //     .map_err(|e| e.into());
         // Ok(Box::pin(results))
+    }
+
+    /// Helper function to resolve a `client_id` and `scan_id` to the scans internal id.
+    pub async fn get_scan_id(&self, client_id: &str, scan_id: &str) -> anyhow::Result<i64> {
+        self.db
+            .conn()
+            .await?
+            .id_to_oid((client_id.to_string(), scan_id.to_string()))
+            .await
     }
 }

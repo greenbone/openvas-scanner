@@ -194,16 +194,12 @@ impl Display for RegistryError {
 pub mod tests {
     use scannerlib::models;
 
-    use crate::{
-        config::SqliteConfiguration,
-        container_image_scanner::{image::Credential, scheduling::db::tests::create_pool},
-        crypt::{Crypt, Crypter},
-    };
+    use crate::container_image_scanner::{image::Credential, scheduling::db::tests::create_pool};
 
     #[tokio::test]
     async fn multiple_credentials_storage() {
         let db = create_pool().await;
-        let mut conn = db.conn().await.unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
 
         let credentials = vec![
             models::Credential {
@@ -245,8 +241,9 @@ pub mod tests {
             .unwrap();
 
         // conversion from [models::Credential] to [image::Credential]
-
-        let result = Credential::from_sqlrow(&row, &crypter).await.unwrap();
+        let result = Credential::from_sqlrow(&row, db.crypter().as_ref())
+            .await
+            .unwrap();
         assert_eq!(
             result,
             vec![
