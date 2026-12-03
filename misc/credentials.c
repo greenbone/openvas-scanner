@@ -952,7 +952,7 @@ set_host_credential (gpointer credential, gpointer user_data)
 {
   struct credential_check_data *data = user_data;
   credential_t *cred = credential;
-  int is_match = 0;
+  cred_host_t **slot = NULL;
 
   if (cred->type != data->type)
     {
@@ -960,95 +960,34 @@ set_host_credential (gpointer credential, gpointer user_data)
       return;
     }
 
-  if (cred->type == SSH)
+  switch (cred->type)
     {
-      is_match = ip_match (cred, data->host, data->pre_selected_ssh_cred);
-      if (is_match)
-        {
-          if (data->pre_selected_ssh_cred)
-            {
-              g_free (data->pre_selected_ssh_cred->hosts);
-              g_free (data->pre_selected_ssh_cred);
-            }
-
-          data->pre_selected_ssh_cred = g_malloc0 (sizeof (cred_host_t));
-          data->pre_selected_ssh_cred->hosts =
-            g_strdup (cred->host_list->hosts);
-          data->pre_selected_ssh_cred->type = cred->host_list->type;
-          data->pre_selected_ssh_cred->index = data->index;
-        }
+    case SSH:
+      slot = &data->pre_selected_ssh_cred;
+      break;
+    case SNMP:
+      slot = &data->pre_selected_snmp_cred;
+      break;
+    case SMB:
+      slot = &data->pre_selected_smb_cred;
+      break;
+    case KRB5:
+      slot = &data->pre_selected_krb5_cred;
+      break;
+    case ESXi:
+      slot = &data->pre_selected_esxi_cred;
+      break;
+    default:
+      break;
     }
-  else if (cred->type == SNMP)
-    {
-      is_match = ip_match (cred, data->host, data->pre_selected_snmp_cred);
-      if (is_match)
-        {
-          if (data->pre_selected_snmp_cred)
-            {
-              g_free (data->pre_selected_snmp_cred->hosts);
-              g_free (data->pre_selected_snmp_cred);
-            }
 
-          data->pre_selected_snmp_cred = g_malloc0 (sizeof (cred_host_t));
-          data->pre_selected_snmp_cred->hosts =
-            g_strdup (cred->host_list->hosts);
-          data->pre_selected_snmp_cred->type = cred->host_list->type;
-          data->pre_selected_snmp_cred->index = data->index;
-        }
-    }
-  else if (cred->type == SMB)
+  if (slot && ip_match (cred, data->host, *slot))
     {
-      is_match = ip_match (cred, data->host, data->pre_selected_smb_cred);
-      if (is_match)
-        {
-          if (data->pre_selected_smb_cred)
-            {
-              g_free (data->pre_selected_smb_cred->hosts);
-              g_free (data->pre_selected_smb_cred);
-            }
-
-          data->pre_selected_smb_cred = g_malloc0 (sizeof (cred_host_t));
-          data->pre_selected_smb_cred->hosts =
-            g_strdup (cred->host_list->hosts);
-          data->pre_selected_smb_cred->type = cred->host_list->type;
-          data->pre_selected_smb_cred->index = data->index;
-        }
-    }
-  else if (cred->type == KRB5)
-    {
-      is_match = ip_match (cred, data->host, data->pre_selected_krb5_cred);
-      if (is_match)
-        {
-          if (data->pre_selected_krb5_cred)
-            {
-              g_free (data->pre_selected_krb5_cred->hosts);
-              g_free (data->pre_selected_krb5_cred);
-            }
-
-          data->pre_selected_krb5_cred = g_malloc0 (sizeof (cred_host_t));
-          data->pre_selected_krb5_cred->hosts =
-            g_strdup (cred->host_list->hosts);
-          data->pre_selected_krb5_cred->type = cred->host_list->type;
-          data->pre_selected_krb5_cred->index = data->index;
-        }
-    }
-  else if (cred->type == ESXi)
-    {
-      is_match = ip_match (cred, data->host, data->pre_selected_esxi_cred);
-      if (is_match)
-        {
-          if (data->pre_selected_esxi_cred)
-            {
-              g_free (data->pre_selected_esxi_cred->hosts);
-              g_free (data->pre_selected_esxi_cred);
-            }
-
-          data->pre_selected_esxi_cred = g_malloc0 (sizeof (cred_host_t));
-          data->pre_selected_esxi_cred->hosts =
-            g_strdup (cred->host_list->hosts);
-          data->pre_selected_esxi_cred->type = cred->host_list->type;
-          data->pre_selected_esxi_cred->index = data->index;
-        }
+      cred_host_free (*slot);
+      *slot = g_malloc0 (sizeof (cred_host_t));
+      (*slot)->hosts = g_strdup (cred->host_list->hosts);
+      (*slot)->type = cred->host_list->type;
+      (*slot)->index = data->index;
     }
   data->index++;
 }
@@ -1072,38 +1011,27 @@ set_host_credentials (GSList *credentials, const char *host,
 
   // And stores the better matching credential for each service for the rest of
   // the scan
-  if (user_data->pre_selected_ssh_cred != NULL)
-    {
-      credential_t *final_ssh_cred =
-        g_slist_nth_data (credentials, user_data->pre_selected_ssh_cred->index);
-      store_ssh_credential (final_ssh_cred);
-    }
-  if (user_data->pre_selected_smb_cred != NULL)
-    {
-      credential_t *final_smb_cred =
-        g_slist_nth_data (credentials, user_data->pre_selected_smb_cred->index);
-      store_smb_credential (final_smb_cred);
-    }
+  struct
+  {
+    cred_host_t *selected;
+    void (*store) (credential_t *);
+  } preselected[] = {
+    {user_data->pre_selected_ssh_cred, store_ssh_credential},
+    {user_data->pre_selected_smb_cred, store_smb_credential},
+    {user_data->pre_selected_krb5_cred, store_krb5_credential},
+    {user_data->pre_selected_snmp_cred, store_snmp_credential},
+    {user_data->pre_selected_esxi_cred, store_esxi_credential},
+  };
 
-  if (user_data->pre_selected_krb5_cred != NULL)
+  for (size_t i = 0; i < G_N_ELEMENTS (preselected); i++)
     {
-      credential_t *final_krb5_cred = g_slist_nth_data (
-        credentials, user_data->pre_selected_krb5_cred->index);
-      store_krb5_credential (final_krb5_cred);
-    }
+      if (preselected[i].selected == NULL)
+        continue;
 
-  if (user_data->pre_selected_snmp_cred != NULL)
-    {
-      credential_t *final_snmp_cred = g_slist_nth_data (
-        credentials, user_data->pre_selected_snmp_cred->index);
-      store_snmp_credential (final_snmp_cred);
-    }
-
-  if (user_data->pre_selected_esxi_cred != NULL)
-    {
-      credential_t *final_esxi_cred = g_slist_nth_data (
-        credentials, user_data->pre_selected_esxi_cred->index);
-      store_esxi_credential (final_esxi_cred);
+      credential_t *final_cred =
+        g_slist_nth_data (credentials, preselected[i].selected->index);
+      if (final_cred)
+        preselected[i].store (final_cred);
     }
 
   credential_check_data_free (user_data);
