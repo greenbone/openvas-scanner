@@ -150,7 +150,7 @@ enable_testing ()
 set (LINK_LIBS_FOR_TESTS cgreen
                        ${LIBGVM_BASE_LDFLAGS}
                        ${GLIB_LDFLAGS}
-                       ${PCAP_LDFLAGS} ${MAGIC_LDFLAGS}
+                       ${PCAP_LDFLAGS} ${MAGIC_LDFLAGS} ${CJSON_LDFLAGS}
                        ${CURL_LDFLAGS} ${KRB5_LDFLAGS} ${KRB5_GSSAPI_LDFLAGS}
                        ${LINKER_HARDENING_FLAGS} ${CMAKE_THREAD_LIBS_INIT}
                        ${ALIVEDETECTION_TEST_LINKER_WRAP_OPTIONS})
@@ -190,6 +190,21 @@ target_link_libraries (ipc-openvas-test cgreen
 
 add_custom_target (tests-ipc-openvas
                   DEPENDS ipc-openvas-test)
+
+# crdentials-tests
+add_executable (credentials-test EXCLUDE_FROM_ALL credentials_test.c scanneraux.c)
+add_test (credentials-test credentials-test)
+target_include_directories (credentials-test PRIVATE ${CGREEN_INCLUDE_DIRS})
+target_link_libraries (credentials-test cgreen
+                       ${LIBGVM_BASE_LDFLAGS}
+                       ${LIBGVM_UTIL_LDFLAGS}
+                       ${GLIB_LDFLAGS}
+                       ${CJSON_LDFLAGS}
+                       ${CURL_LDFLAGS} ${KRB5_LDFLAGS} ${KRB5_GSSAPI_LDFLAGS}
+                       ${LINKER_HARDENING_FLAGS})
+
+add_custom_target (tests-credentials
+                  DEPENDS credentials-test)
 
 # lsc-tests
 add_executable (lsc-test EXCLUDE_FROM_ALL table_driven_lsc_tests.c kb_cache.c plugutils.c scan_id.c)
