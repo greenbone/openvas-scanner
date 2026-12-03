@@ -97,7 +97,8 @@ impl PluginFetcher for SqlPluginStorage {
 impl PluginStorer for SqlPluginStorage {
     async fn prepare_feed(&self, hash: &FeedHash) -> Result<(), WorkerError> {
         let pending = crate::vts::pending_hash(hash);
-        let mut tx = self.db.tx().await.unwrap();
+        // TODO: these should be part of Session
+        let mut tx = self.db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
         query(
             "INSERT INTO feed (hash, path, type) VALUES (?, ?, ?)
          ON CONFLICT(type) DO UPDATE SET hash = excluded.hash, path = excluded.path",
@@ -134,7 +135,7 @@ impl PluginStorer for SqlPluginStorage {
             })
             .collect::<Result<Vec<_>, WorkerError>>()?;
 
-        let mut tx = self.db.tx().await.unwrap();
+        let mut tx = self.db.pool().begin_with("BEGIN IMMEDIATE").await?;
         insert_values_chunked(
             &mut *tx,
             "INSERT INTO plugins (oid, json_blob, feed_type, hashsum, mtime) ",
@@ -366,7 +367,12 @@ mod tests {
             notus,
             ..Default::default()
         };
-        let db = sqlite::SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd").await?;
+        let db = sqlite::SqliteDatabase::init(
+            &config.storage.to_sqlite_cfg(),
+            "openvasd",
+            &sqlite::MIGRATOR,
+        )
+        .await?;
 
         Ok((config, db))
     }
@@ -405,7 +411,7 @@ mod tests {
         use orchestrator::Worker;
         let (config, db) = create_pool().await?;
         let synchronizer = FeedSynchronizer::new(db.clone(), &config);
-        let mut conn = db.conn().await?;
+        let mut conn = db.pool().acquire().await?;
 
         synchronizer
             .update_feed(FeedType::NASL, "first".into())

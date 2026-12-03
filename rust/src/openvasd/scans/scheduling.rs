@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH x11vnc-openssl-exception
 
 use fslock::LockFile;
-use sqlx::{Connection, SqliteConnection};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -17,7 +16,7 @@ use scannerlib::{
     utils::scanner_types::{self, ScannerType},
 };
 
-use crate::database::sqlite::{SqliteDatabase, scan_storage::ScanStorage};
+use crate::database::sqlite::{SqliteDatabase, TxSession, scan_storage::ScanStorage};
 use tokio::{
     sync::mpsc::{self, Sender},
     time::MissedTickBehavior,
@@ -152,7 +151,9 @@ impl<T> ScanScheduler<T> {
     async fn running_to_failed(&self) -> anyhow::Result<()> {
         let affected = self
             .db
-            .change_scan_phase_all(&mut *self.db.conn().await?, "running", "failed")
+            .conn()
+            .await?
+            .change_scan_phase_all("running", "failed")
             .await?;
 
         if affected > 0 {
@@ -167,12 +168,8 @@ impl<T> ScanScheduler<T> {
     async fn scan_to_requested(&self, id: i64) -> anyhow::Result<()> {
         let mut tx = self.db.tx().await?;
 
-        self.db
-            .change_scan_phase(&mut tx, id, "stored", "requested")
-            .await?;
-        self.db
-            .change_scan_phase(&mut tx, id, "stopped", "requested")
-            .await?;
+        tx.change_scan_phase(id, "stored", "requested").await?;
+        tx.change_scan_phase(id, "stopped", "requested").await?;
 
         tx.commit().await?;
         Ok(())
@@ -180,14 +177,11 @@ impl<T> ScanScheduler<T> {
 
     async fn scan_running_to_failed(
         &self,
-        tx: &mut SqliteConnection,
+        tx: &mut TxSession<'_>,
         id: i64,
         reason: &str,
     ) -> anyhow::Result<()> {
-        let changed = self
-            .db
-            .change_scan_phase(tx, id, "running", "failed")
-            .await?;
+        let changed = tx.change_scan_phase(id, "running", "failed").await?;
 
         if changed {
             tracing::warn!(id, reason, "Set scan from running to failed.");
@@ -233,24 +227,20 @@ where
         let mut conn = self.db.conn().await?;
 
         let scans = {
-            let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+            let mut tx = conn.begin_immediate().await?;
 
             let ids = self.fetch_requested(&mut tx).await?;
             let mut scans = Vec::with_capacity(ids.len());
 
             for id in ids {
-                match self.db.get_scan(&mut tx, id.into()).await {
+                match tx.get_scan(id.into()).await {
                     Ok(scan) => {
-                        self.db
-                            .change_scan_phase(&mut tx, id, "requested", "running")
-                            .await?;
+                        tx.change_scan_phase(id, "requested", "running").await?;
                         scans.push((id, scan));
                     }
                     Err(e) => {
                         tracing::warn!(id, "Unable to load scan, setting it to failed: {e:#}");
-                        self.db
-                            .change_scan_phase(&mut tx, id, "requested", "failed")
-                            .await?;
+                        tx.change_scan_phase(id, "requested", "failed").await?;
                     }
                 }
             }
@@ -278,11 +268,7 @@ where
         }
 
         for id in failed {
-            if let Err(e) = self
-                .db
-                .change_scan_phase(&mut conn, id, "running", "failed")
-                .await
-            {
+            if let Err(e) = conn.change_scan_phase(id, "running", "failed").await {
                 tracing::warn!(id, %e,
                     "Unable to set scan to failed, it will be marked as failed on the next result import"
                 );
@@ -291,7 +277,7 @@ where
 
         for id in postponed {
             // Set the scan to requested again and reset its start_time that was set by an SQL TRIGGER
-            if let Err(e) = self.db.postpone_scan(&mut conn, id).await {
+            if let Err(e) = conn.postpone_scan(id).await {
                 tracing::warn!(id, %e,
                     "Unable to postpone scan, it will be marked as failed on the next result import"
                 );
@@ -301,9 +287,9 @@ where
         Ok(())
     }
 
-    async fn fetch_requested(&self, tx: &mut SqliteConnection) -> anyhow::Result<Vec<i64>> {
+    async fn fetch_requested(&self, tx: &mut TxSession<'_>) -> anyhow::Result<Vec<i64>> {
         let limit: Option<i64> = if self.max_concurrent_scan > 0 {
-            let running = self.db.count_scans_in_state(tx, "running").await?;
+            let running = tx.count_scans_in_state("running").await?;
             Some(if running > self.max_concurrent_scan {
                 0
             } else {
@@ -312,7 +298,7 @@ where
         } else {
             None
         };
-        let ids = self.db.get_scans_in_state(tx, "requested", limit).await?;
+        let ids = tx.get_scans_in_state("requested", limit).await?;
 
         Ok(ids)
     }
@@ -326,7 +312,7 @@ where
 
     async fn scan_import_results(
         &self,
-        tx: &mut SqliteConnection,
+        tx: &mut TxSession<'_>,
         internal_id: i64,
         scan_id: String,
     ) -> anyhow::Result<()> {
@@ -341,11 +327,9 @@ where
 
         let kind = self.scanner.scan_result_status_kind();
 
-        self.db
-            .insert_results(&mut *tx, internal_id, results.results)
-            .await?;
+        tx.insert_results(internal_id, results.results).await?;
 
-        let previous_status = self.db.scan_get_status(&mut *tx, internal_id).await?;
+        let previous_status = tx.scan_get_status(internal_id).await?;
         let status = match &kind {
             ScanResultKind::StatusOverride => results.status,
             // TODO: refactor on StatusAddition to do that within SQL directly instead of get mut
@@ -355,9 +339,7 @@ where
             }
         };
 
-        self.db
-            .scan_update_status(&mut *tx, internal_id, &status)
-            .await?;
+        tx.scan_update_status(internal_id, &status).await?;
         if status.is_done() {
             tracing::info!(internal_id, scan_id, status=%status.status, "Scan is finished.");
             if let Err(error) = self.scanner_delete_scan(internal_id, scan_id).await {
@@ -370,10 +352,10 @@ where
 
     async fn import_results(&self) -> anyhow::Result<()> {
         let mut tx = self.db.tx().await?;
-        let scans = self.db.get_scans_in_state(&mut tx, "running", None).await?;
+        let scans = tx.get_scans_in_state("running", None).await?;
 
         for id in scans {
-            let scan_id = self.db.oid_to_id(&mut tx, id).await?;
+            let scan_id = tx.oid_to_id(id).await?;
             if let Err(error) = self.scan_import_results(&mut tx, id, scan_id).await {
                 // we don't return error here as other imports may succeed
                 tracing::warn!(id, %error, "Unable to import results of scan.");
@@ -394,9 +376,9 @@ where
     async fn scan_stop(&self, id: i64) -> anyhow::Result<()> {
         let mut tx = self.db.tx().await?;
 
-        let scan_id = self.db.oid_to_id(&mut tx, id).await?;
+        let scan_id = tx.oid_to_id(id).await?;
 
-        let current_status = self.db.scan_get_status(&mut tx, id).await?;
+        let current_status = tx.scan_get_status(id).await?;
         if current_status.is_stopped() {
             tracing::debug!(id, "Scan already stopped");
             return Ok(());
@@ -406,10 +388,7 @@ where
             .await?;
         self.scanner.stop_scan(scan_id.clone()).await?;
 
-        let changed = self
-            .db
-            .change_scan_phase(&mut tx, id, "running", "stopped")
-            .await?;
+        let changed = tx.change_scan_phase(id, "running", "stopped").await?;
         tracing::debug!(changed, id, "Changed scan from running to stopped");
 
         tx.commit().await?;
@@ -437,8 +416,7 @@ where
         let result = match message {
             FeedStatusChange::Need(_) => {
                 let mut conn = self.db.conn().await?;
-                let count_running =
-                    self.db.count_scans_in_state(&mut conn, "running").await? as i64;
+                let count_running = conn.count_scans_in_state("running").await? as i64;
                 let is_file_locked = {
                     let mut lockfile = PathBuf::from(self.lock_file_dir.clone());
                     lockfile.push(LOCK_FILE);
@@ -476,7 +454,9 @@ where
         if self.contains_need().await {
             let count_running = self
                 .db
-                .count_scans_in_state(&mut *self.db.conn().await?, "running")
+                .conn()
+                .await?
+                .count_scans_in_state("running")
                 .await?;
 
             let filelocked = {
@@ -573,6 +553,7 @@ where
 }
 
 pub(super) async fn init_with_scanner<S>(
+    db: Arc<SqliteDatabase>,
     config: &Config,
     scanner: S,
     feed: orchestrator::Communicator,
@@ -581,7 +562,7 @@ where
     S: Scanner + Send + Sync + 'static,
 {
     let scheduler = ScanScheduler {
-        db: SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd").await?,
+        db,
         max_concurrent_scan: config.scheduler.max_queued_scans.unwrap_or(0),
         scanner: Arc::new(scanner),
         feed_sync_in_progress: Arc::new(RwLock::new(IsInProgress::default())),
@@ -621,13 +602,13 @@ pub async fn init(
                 config.scanner.ospd.socket.clone(),
                 config.scanner.ospd.read_timeout,
             );
-            init_with_scanner(config, scanner, feed_status).await
+            init_with_scanner(db, config, scanner, feed_status).await
         }
         scanner_types::ScannerType::Openvas => {
             let redis_url = cmd::get_redis_socket().await;
             let scanner = openvas_scanner(config, cmd::check_sudo(), redis_url);
 
-            init_with_scanner(config, scanner, feed_status).await
+            init_with_scanner(db, config, scanner, feed_status).await
         }
         scanner_types::ScannerType::Openvasd => {
             let loader = Loader::from_feed_path(&config.feed.path);
@@ -637,10 +618,13 @@ pub async fn init(
                 .url
                 .clone()
                 .map(scannerlib::nasl::utils::ctx::NotusCtx::Address);
-            let storage =
-                ScanStorage::new(db, config.feed.path.clone(), config.feed.signature_check);
+            let storage = ScanStorage::new(
+                db.clone(),
+                config.feed.path.clone(),
+                config.feed.signature_check,
+            );
             let scanner = OpenvasdScanner::new(storage, loader, executor, notus);
-            init_with_scanner(config, scanner, feed_status).await
+            init_with_scanner(db, config, scanner, feed_status).await
         }
         _ => panic!("Invalid Scanner type"),
     }
@@ -960,29 +944,14 @@ pub(crate) mod tests {
         under_test.on_schedule().await?;
 
         let mut conn = under_test.db.conn().await?;
-        assert_eq!(
-            under_test
-                .db
-                .count_scans_in_state(&mut conn, "succeeded")
-                .await?,
-            1
-        );
+        assert_eq!(conn.count_scans_in_state("succeeded").await?, 1);
 
         assert_eq!(
-            under_test
-                .db
-                .count_scans_in_state(&mut conn, "requested")
-                .await?,
+            conn.count_scans_in_state("requested").await?,
             requested.len()
         );
 
-        assert_eq!(
-            under_test
-                .db
-                .count_scans_in_state(&mut conn, "running")
-                .await?,
-            0
-        );
+        assert_eq!(conn.count_scans_in_state("running").await?, 0);
         Ok(())
     }
 
@@ -1008,7 +977,9 @@ pub(crate) mod tests {
         assert_eq!(
             under_test
                 .db
-                .count_scans_in_state(&mut *under_test.db.conn().await?, "running")
+                .conn()
+                .await?
+                .count_scans_in_state("running")
                 .await?,
             0
         );
@@ -1037,32 +1008,17 @@ pub(crate) mod tests {
 
         under_test.on_schedule().await?;
         let mut conn = under_test.db.conn().await?;
+        assert_eq!(conn.count_scans_in_state("running").await?, 1);
+        assert_eq!(conn.count_scans_in_state("failed").await?, 0);
         assert_eq!(
-            under_test
-                .db
-                .count_scans_in_state(&mut conn, "running")
-                .await?,
-            1
-        );
-        assert_eq!(
-            under_test
-                .db
-                .count_scans_in_state(&mut conn, "failed")
-                .await?,
-            0
-        );
-        assert_eq!(
-            under_test
-                .db
-                .count_scans_in_state(&mut conn, "requested")
-                .await?,
+            conn.count_scans_in_state("requested").await?,
             known_scans.len() - 1
         );
 
         let stale_start_times: i64 = query_scalar(
             "SELECT count(*) FROM scans WHERE status = 'requested' AND start_time IS NOT NULL",
         )
-        .fetch_one(&mut *conn)
+        .fetch_one(&mut *conn.inner())
         .await?;
         assert_eq!(stale_start_times, 0);
         Ok(())
@@ -1093,10 +1049,7 @@ pub(crate) mod tests {
 
         let mut conn = under_test.db.conn().await?;
         assert_eq!(
-            under_test
-                .db
-                .count_scans_in_state(&mut conn, "running")
-                .await?,
+            conn.count_scans_in_state("running").await?,
             under_test.max_concurrent_scan - 1
         );
 
@@ -1104,10 +1057,7 @@ pub(crate) mod tests {
         under_test.on_schedule().await?;
 
         assert_eq!(
-            under_test
-                .db
-                .count_scans_in_state(&mut conn, "running")
-                .await?,
+            conn.count_scans_in_state("running").await?,
             under_test.max_concurrent_scan
         );
         Ok(())

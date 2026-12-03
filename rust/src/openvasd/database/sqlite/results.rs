@@ -1,3 +1,5 @@
+use std::ops::DerefMut;
+
 use futures::StreamExt;
 use scannerlib::models;
 use sqlx::{Acquire, Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
@@ -7,10 +9,12 @@ use crate::database::{
     sqlite::insert_values_chunked,
 };
 
-impl super::SqliteDatabase {
+impl<'a, C> super::Session<'a, C>
+where
+    C: DerefMut<Target = SqliteConnection> + Send,
+{
     pub async fn insert_results(
-        &self,
-        tx: &mut SqliteConnection,
+        &mut self,
         oid: i64,
         results: Vec<models::Result>,
     ) -> anyhow::Result<()> {
@@ -20,7 +24,7 @@ impl super::SqliteDatabase {
 
         let base_id = sqlx::query_scalar("SELECT COUNT(*) FROM results WHERE scan_id = ? ")
             .bind(oid)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *self.conn)
             .await?
             .unwrap_or(0);
 
@@ -32,7 +36,7 @@ impl super::SqliteDatabase {
             .collect::<Vec<(i64, models::Result)>>();
 
         insert_values_chunked(
-            &mut *tx,
+            &mut *self.conn,
             r#"
             INSERT INTO results (
                 scan_id,
