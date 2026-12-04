@@ -2537,37 +2537,28 @@ nasl_pcap_next (lex_ctxt *lexic)
               struct ip *ip;
               ip = (struct ip *) (packet + dl_len);
               sz = UNFIX (ip->ip_len);
-              ret = g_malloc0 (sz);
-
               is_ip = (ip->ip_v == 4);
 
-              if (is_ip)
-                {
-                  bcopy (ip, ret, sz);
-                }
-              else
+              if (!is_ip || sz > len - dl_len)
                 {
                   sz = len - dl_len;
-                  bcopy (ip, ret, sz);
                 }
+              ret = g_malloc (sz);
+              bcopy (ip, ret, sz);
             }
           else
             {
               struct ip6_hdr *ip;
               ip = (struct ip6_hdr *) (packet + dl_len);
               sz = UNFIX (ip->ip6_plen);
-              ret6 = g_malloc0 (sz);
-
               is_ip = ((ip->ip6_flow & 0x3ffff) == 96);
-              if (is_ip)
-                {
-                  bcopy (ip, ret6, sz);
-                }
-              else
+
+              if (!is_ip || sz > len - dl_len)
                 {
                   sz = len - dl_len;
-                  bcopy (ip, ret6, sz);
                 }
+              ret6 = g_malloc (sz);
+              bcopy (ip, ret6, sz);
             }
         }
       else
@@ -2687,35 +2678,28 @@ nasl_send_capture (lex_ctxt *lexic)
               struct ip *ip;
               ip = (struct ip *) (packet + dl_len);
               sz = UNFIX (ip->ip_len);
-              ret = g_malloc0 (sz);
-
               is_ip = (ip->ip_v == 4);
-              if (is_ip)
-                {
-                  bcopy (ip, ret, sz);
-                }
-              else
+
+              if (!is_ip || sz > len - dl_len)
                 {
                   sz = len - dl_len;
-                  bcopy (ip, ret, sz);
                 }
+              ret = g_malloc0 (sz);
+              bcopy (ip, ret, sz);
             }
           else
             {
               struct ip6_hdr *ip;
               ip = (struct ip6_hdr *) (packet + dl_len);
               sz = UNFIX (ip->ip6_plen);
-              ret6 = g_malloc0 (sz);
               is_ip = ((ip->ip6_flow & 0x3ffff) == 96);
-              if (is_ip)
-                {
-                  bcopy (ip, ret6, sz);
-                }
-              else
+
+              if (!is_ip || sz > len - dl_len)
                 {
                   sz = len - dl_len;
-                  bcopy (ip, ret6, sz);
                 }
+              ret6 = g_malloc0 (sz);
+              bcopy (ip, ret6, sz);
             }
         }
       else
