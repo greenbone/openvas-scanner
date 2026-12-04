@@ -73,6 +73,18 @@ impl Service {
             Service::Generic => "generic",
         }
     }
+
+    pub fn iter() -> std::slice::Iter<'static, Service> {
+        static SERVICES: [Service; 6] = [
+            Service::SSH,
+            Service::SMB,
+            Service::SNMP,
+            Service::KRB5,
+            Service::ESXi,
+            Service::Generic,
+        ];
+        SERVICES.iter()
+    }
 }
 
 impl std::fmt::Display for Service {
