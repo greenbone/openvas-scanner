@@ -1,4 +1,4 @@
-/* SPDX-FileCopyrightText: 2023 Greenbone AG
+/* SPDX-FileCopyrightText: 2026 Greenbone AG
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -138,6 +138,8 @@ struct esxi_credential_type
   char *username;
   char *password;
 };
+
+//////////////// Credential JSON Parser  ///////////////////////
 
 static int
 get_ssh_credential_port (credential_t *credential)
@@ -547,7 +549,6 @@ credential_new (cJSON *service_obj, char *service, char *host_value,
     }
   else
     {
-      g_free (credential);
       g_warning ("%s: Unknown credential service type %s", __func__, service);
       ret = 1;
     }
@@ -746,6 +747,9 @@ destroy_credentials (GSList **credentials)
   g_slist_free_full (*credentials, (GDestroyNotify) free_credential);
   *credentials = NULL;
 }
+
+////////////////////////// Credential Override section
+//////////////////////////////////
 
 static void
 store_smb_credential (credential_t *credential)
@@ -1114,7 +1118,7 @@ override_host_credentials (struct scan_globals *globals, const char *host)
   select_host_esxi_credential (globals->credentials, host);
 }
 
-/* IP match in range or CIDR and CIDR vs range sizes comparison */
+//////////////////// IP CIDR and Range helper Section ///////////////////
 
 #define CIDR_BUF_SIZE 64
 #define RANGE_BUF_SIZE 128
