@@ -388,11 +388,14 @@ where
                     } = credential.credential_type
                     {
                         credential_preferences
-                            .push(format!("{OID_KRB5_AUTH}:1:entry::|||{username}"));
+                            .push(format!("{OID_KRB5_AUTH}:1:entry:KRB5 login:|||{username}"));
+                        credential_preferences.push(format!(
+                            "{OID_KRB5_AUTH}:2:password:KRB5 password:|||{password}"
+                        ));
                         credential_preferences
-                            .push(format!("{OID_KRB5_AUTH}:2:password::|||{password}"));
-                        credential_preferences.push(format!("{OID_KRB5_AUTH}:3:entry::|||{realm}"));
-                        credential_preferences.push(format!("{OID_KRB5_AUTH}:4:entry::|||{kdc}"));
+                            .push(format!("{OID_KRB5_AUTH}:3:entry:KRB5 realm:|||{realm}"));
+                        credential_preferences
+                            .push(format!("{OID_KRB5_AUTH}:4:entry:KRB5 kdc:|||{kdc}"));
                         default_krb5_set = true;
                     }
                 }
@@ -811,19 +814,19 @@ mod tests {
 
         assert!(prefh.redis_connector.item_exists(
             "internal/123-456/scanprefs",
-            "1.3.6.1.4.1.25623.1.0.102114:1:entry::|||user"
+            "1.3.6.1.4.1.25623.1.0.102114:1:entry:KRB5 login:|||user"
         ));
         assert!(prefh.redis_connector.item_exists(
             "internal/123-456/scanprefs",
-            "1.3.6.1.4.1.25623.1.0.102114:2:password::|||pass"
+            "1.3.6.1.4.1.25623.1.0.102114:2:password:KRB5 password:|||pass"
         ));
         assert!(prefh.redis_connector.item_exists(
             "internal/123-456/scanprefs",
-            "1.3.6.1.4.1.25623.1.0.102114:3:entry::|||realm"
+            "1.3.6.1.4.1.25623.1.0.102114:3:entry:KRB5 realm:|||realm"
         ));
         assert!(prefh.redis_connector.item_exists(
             "internal/123-456/scanprefs",
-            "1.3.6.1.4.1.25623.1.0.102114:4:entry::|||kdc"
+            "1.3.6.1.4.1.25623.1.0.102114:4:entry:KRB5 kdc:|||kdc"
         ));
     }
 
