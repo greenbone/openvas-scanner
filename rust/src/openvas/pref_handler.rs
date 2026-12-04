@@ -364,7 +364,7 @@ where
 
         let mut credential_preferences: Vec<String> = vec![];
         for credential in credentials.clone() {
-            let host_is_set = credential.hosts.map_or(false, |c| !c.is_empty());
+            let host_is_set = credential.hosts.is_some_and(|c| !c.is_empty());
 
             match credential.service {
                 Service::KRB5 => {
@@ -400,7 +400,7 @@ where
                     }
                 }
                 Service::SSH => {
-                    // Only the first credential whithout hosts is set as default.
+                    // Only the first credential without hosts is set as default.
                     // Multiple SSH candidates are later handed and could override
                     // the default one.
                     if host_is_set || default_ssh_set {

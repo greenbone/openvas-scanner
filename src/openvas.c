@@ -22,8 +22,8 @@
 
 #include "openvas.h"
 
-#include "../misc/file_utils.h"
 #include "../misc/credentials.h" /* for process_credentials_json */
+#include "../misc/file_utils.h"
 #include "../misc/kb_cache.h"
 #include "../misc/plugutils.h"     /* nvticache_free */
 #include "../misc/scan_id.h"       /* to manage global scan_id */
