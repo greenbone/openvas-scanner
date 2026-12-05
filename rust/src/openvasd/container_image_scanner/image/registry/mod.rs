@@ -194,18 +194,12 @@ impl Display for RegistryError {
 pub mod tests {
     use scannerlib::models;
 
-    use crate::{
-        config::SqliteConfiguration,
-        container_image_scanner::{image::Credential, scheduling::db::tests::create_pool},
-        crypt::{Crypt, Crypter},
-    };
+    use crate::container_image_scanner::{image::Credential, scheduling::db::tests::create_pool};
 
     #[tokio::test]
     async fn multiple_credentials_storage() {
-        let (pool, _guard) = create_pool().await;
-        let crypter = Crypter::from_config(&SqliteConfiguration::default(), &pool)
-            .await
-            .unwrap();
+        let db = create_pool().await;
+        let mut conn = db.pool().acquire().await.unwrap();
 
         let credentials = vec![
             models::Credential {
@@ -229,25 +223,27 @@ pub mod tests {
         ];
 
         let bytes = serde_json::to_vec(&credentials).unwrap();
-        let auth_data = crypter.encrypt(bytes).await.unwrap().to_string();
+        let auth_data = db.encrypt(&bytes).await.unwrap().to_string();
 
         let id = sqlx::query("INSERT INTO scans(scan_id, client_id, status, auth_data, host_all, host_queued, host_alive, host_dead) VALUES (?, ?, 'running', ?, 3, 0, 2, 1)")
             .bind("scan1")
             .bind("client1")
             .bind(auth_data)
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap()
             .last_insert_rowid();
 
         let row = sqlx::query("SELECT auth_data FROM scans WHERE id = ?")
             .bind(id)
-            .fetch_one(&pool)
+            .fetch_one(&mut *conn)
             .await
             .unwrap();
 
         // conversion from [models::Credential] to [image::Credential]
-        let result = Credential::from_sqlrow(&row, &crypter).await.unwrap();
+        let result = Credential::from_sqlrow(&row, db.crypter().as_ref())
+            .await
+            .unwrap();
         assert_eq!(
             result,
             vec![

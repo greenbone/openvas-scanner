@@ -4,39 +4,33 @@
 
 use std::fs::Permissions;
 use std::io::ErrorKind;
+use std::ops::DerefMut;
 use std::os::unix::fs::PermissionsExt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use scannerlib::SQLITE_LIMIT_VARIABLE_NUMBER;
-use sqlx::Connection;
-use sqlx::query::QueryAs;
+use sqlx::{Connection, Transaction};
 
+use sqlx::pool::PoolConnection;
 use sqlx::{
-    FromRow, IntoArguments, Pool, QueryBuilder, Sqlite, SqliteConnection, SqlitePool,
-    migrate::Migrator,
-    query::{Query, QueryScalar},
+    Pool, QueryBuilder, Sqlite, SqliteConnection, SqlitePool, migrate::Migrator,
     query_builder::Separated,
-    sqlite::{SqliteQueryResult, SqliteRow},
 };
 
-use crate::config::{Config, DBLocation};
-use crate::database::dao::{DAOError, DAOHandler, DBViolation, InfrastructureReason};
+use crate::config::{DBLocation, SqliteConfiguration};
+use crate::crypt::{Crypt, Crypter, Encrypted};
+use crate::database::dao::{DAOError, DBViolation, InfrastructureReason};
 
+pub mod cis;
 pub mod results;
 pub mod scan_storage;
 pub mod scans;
-pub mod state_change;
 pub mod vts;
 
-pub type DataBase = SqlitePool;
+pub type TxSession<'a> = Session<'a, Transaction<'a, Sqlite>>;
 
-static MIGRATOR: Migrator = sqlx::migrate!();
-
-pub async fn init(config: &Config) -> anyhow::Result<SqlitePool> {
-    let pool = create_pool(&config.storage.to_sqlite_cfg(), "openvasd").await?;
-    MIGRATOR.run(&pool).await?;
-    Ok(pool)
-}
+pub static MIGRATOR: Migrator = sqlx::migrate!();
 
 pub async fn create_pool(
     config: &crate::config::SqliteConfiguration,
@@ -111,29 +105,160 @@ pub async fn create_pool(
         .map_err(|e| e.into())
 }
 
-#[derive(Debug, Clone)]
-pub struct OpenVASDDB<'o, T> {
-    pub input: T,
-    pub pool: &'o DataBase,
+pub struct SqliteDatabase {
+    pool: SqlitePool,
+    crypter: Arc<Crypter>,
+    is_inmemory: bool,
 }
 
-impl<'o, T> OpenVASDDB<'o, T> {
-    pub fn new(pool: &'o DataBase, input: T) -> OpenVASDDB<'o, T> {
-        OpenVASDDB { input, pool }
+impl SqliteDatabase {
+    pub async fn init(
+        config: &SqliteConfiguration,
+        name: &str,
+        migrator: &Migrator,
+    ) -> anyhow::Result<Arc<Self>> {
+        let pool = create_pool(config, name).await?;
+        migrator.run(&pool).await?;
+        let crypter = Arc::new(Crypter::from_config(config, &pool).await?);
+
+        Ok(Arc::new(Self {
+            pool,
+            crypter,
+            is_inmemory: config.is_inmemory(),
+        }))
+    }
+
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    pub async fn encrypt<T>(&self, input: &T) -> anyhow::Result<String>
+    where
+        T: serde::Serialize,
+    {
+        let bytes = serde_json::to_vec(input)?;
+        Ok(self.crypter.encrypt(bytes).await?.to_string())
+    }
+
+    pub async fn decrypt<T>(&self, input: &str) -> anyhow::Result<T>
+    where
+        T: for<'de> serde::Deserialize<'de>,
+    {
+        let encrypted = Encrypted::try_from(input)?;
+        let output = self.crypter.decrypt(encrypted).await?;
+        serde_json::from_slice::<T>(&output).map_err(|e| e.into())
+    }
+
+    pub async fn conn(&self) -> anyhow::Result<Session<'_, PoolConnection<Sqlite>>> {
+        Ok(Session {
+            crypter: &self.crypter,
+            conn: self.pool.acquire().await?,
+        })
+    }
+
+    pub async fn tx(&self) -> Result<Session<'_, Transaction<'_, Sqlite>>, sqlx::Error> {
+        Ok(Session {
+            crypter: &self.crypter,
+            conn: self.pool.begin_with("BEGIN IMMEDIATE").await?,
+        })
+    }
+
+    pub async fn read_tx(&self) -> anyhow::Result<Session<'_, Transaction<'_, Sqlite>>> {
+        Ok(Session {
+            crypter: &self.crypter,
+            conn: self.pool.begin().await?,
+        })
+    }
+
+    pub fn crypter(&self) -> &Arc<Crypter> {
+        &self.crypter
     }
 }
 
-impl<'o, T> DAOHandler<&'o DataBase, T> for OpenVASDDB<'o, T> {
-    fn db(&self) -> &'o DataBase {
-        self.pool
+/// Removes the database file of `pool` and its WAL/SHM side files, then the directory if it is empty.
+fn remove_db_files(pool: &SqlitePool) {
+    let keep_failed_db =
+        std::thread::panicking() && std::env::var("KEEP_TEST_DB").is_ok_and(|x| x == "true");
+
+    if keep_failed_db {
+        return;
     }
 
-    fn input(&self) -> &T {
-        &self.input
+    let active_connections = pool.size().saturating_sub(pool.num_idle() as u32);
+    if active_connections > 0 {
+        tracing::debug!(active_connections, "DB connections active at shutdown");
     }
 
-    fn inner(self) -> (&'o DataBase, T) {
-        (self.pool, self.input)
+    let options = pool.connect_options();
+    let db = options.get_filename();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = db.as_os_str().to_owned();
+        file.push(suffix);
+        match std::fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!(?file, "failed to cleanup database: {e}"),
+        }
+    }
+
+    if let Some(dir) = db.parent() {
+        // only delete the directory itself when there is no other file left
+        // in situations where both a cis and scanner db is present
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+impl Drop for SqliteDatabase {
+    fn drop(&mut self) {
+        if self.is_inmemory {
+            remove_db_files(&self.pool);
+        }
+    }
+}
+
+pub struct Session<'a, C> {
+    crypter: &'a Crypter,
+    conn: C,
+}
+
+impl<'a, C> Session<'a, C>
+where
+    C: DerefMut<Target = SqliteConnection> + Send,
+{
+    pub async fn encrypt<T>(&self, input: &T) -> anyhow::Result<String>
+    where
+        T: serde::Serialize,
+    {
+        let bytes = serde_json::to_vec(input)?;
+        Ok(self.crypter.encrypt(bytes).await?.to_string())
+    }
+
+    pub async fn decrypt<T>(&self, input: &str) -> anyhow::Result<T>
+    where
+        T: for<'de> serde::Deserialize<'de>,
+    {
+        let encrypted = Encrypted::try_from(input)?;
+        let output = self.crypter.decrypt(encrypted).await?;
+        serde_json::from_slice::<T>(&output).map_err(|e| e.into())
+    }
+
+    pub fn inner(&mut self) -> &mut SqliteConnection {
+        &mut self.conn
+    }
+}
+
+impl<'a> Session<'a, PoolConnection<Sqlite>> {
+    pub async fn begin_immediate(&mut self) -> anyhow::Result<TxSession<'_>> {
+        Ok(Session {
+            crypter: self.crypter,
+            conn: (&mut *self.conn).begin_with("BEGIN IMMEDIATE").await?,
+        })
+    }
+}
+
+impl<'a> Session<'a, Transaction<'a, Sqlite>> {
+    pub async fn commit(self) -> Result<(), sqlx::Error> {
+        self.conn.commit().await
     }
 }
 
@@ -166,126 +291,6 @@ where
     }
 
     Ok(())
-}
-
-/// Contains a single connection to be used and allows replacing that connection on certain errors.
-///
-///
-/// Unfortunately we have the issue that sqlite implementation of sqlx enforces DEFERRED mode,
-/// meaning if another transaction hits the DB first it gets prioritized although another one was
-/// started previously.
-///
-/// Additionally the implementation of SqliteConnection does not have a way to enforce an order
-/// artificially and also doesn't allow cache control.
-///
-/// That's why we need to enforce for critical operations to happen on the same connection and
-/// handled mutually exclusive usually enforced by a mutex.
-///
-///
-#[derive(Debug)]
-pub struct SqliteConnectionContainer {
-    pool: SqlitePool,
-    current_connection: SqliteConnection,
-    max_retries: usize,
-}
-
-macro_rules! retry_sql_connection_call {
-    ($self:ident, $f:expr) => {{
-        let mut tries = 0;
-        loop {
-            //sqlx::query("BEGIN IMMEDIATE").execute($self.connection()).await?;
-            let result = $f($self.connection()).await;
-            //sqlx::query("COMMIT").execute($self.connection()).await?;
-
-            match result {
-                Err(sqlx::Error::Io(io)) if tries < $self.max_retries => {
-                    tracing::warn!(error=%io, "replace connection based on IO error");
-                    $self.replace_connection().await?;
-                    tries += 1;
-                }
-                other => {
-                    return other;
-                },
-            }
-
-        }
-    }};
-}
-
-impl SqliteConnectionContainer {
-    pub async fn init(pool: SqlitePool) -> Result<Self, sqlx::error::Error> {
-        let current_connection = pool.acquire().await?.detach();
-        Ok(Self {
-            pool,
-            current_connection,
-            max_retries: 3,
-        })
-    }
-
-    pub fn connection(&mut self) -> &mut SqliteConnection {
-        &mut self.current_connection
-    }
-
-    async fn replace_connection(&mut self) -> Result<(), sqlx::error::Error> {
-        self.current_connection = self.pool.acquire().await?.detach();
-        use sqlx::Connection;
-        self.current_connection.clear_cached_statements().await?;
-        Ok(())
-    }
-
-    pub async fn fetch_one<'a, F, A>(&'a mut self, q: F) -> Result<SqliteRow, sqlx::error::Error>
-    where
-        F: Fn() -> Query<'a, Sqlite, A>,
-        A: 'a + IntoArguments<Sqlite>,
-    {
-        retry_sql_connection_call!(self, |c| q().fetch_one(c))
-    }
-
-    pub async fn fetch_one_scalar<'a, F, O, A>(&'a mut self, q: F) -> Result<O, sqlx::error::Error>
-    where
-        F: Fn() -> QueryScalar<'a, Sqlite, O, A>,
-        O: Send + Unpin,
-        A: 'a + IntoArguments<Sqlite>,
-        (O,): Send + Unpin + for<'r> FromRow<'r, SqliteRow>,
-    {
-        retry_sql_connection_call!(self, |c| q().fetch_one(c))
-    }
-
-    pub async fn fetch_all_scalar<'a, F, O, A>(
-        &'a mut self,
-        q: F,
-    ) -> Result<Vec<O>, sqlx::error::Error>
-    where
-        F: Fn() -> QueryScalar<'a, Sqlite, O, A>,
-        O: Send + Unpin,
-        A: 'a + IntoArguments<Sqlite>,
-        (O,): Send + Unpin + for<'r> FromRow<'r, SqliteRow>,
-    {
-        retry_sql_connection_call!(self, |c| q().fetch_all(c))
-    }
-
-    pub async fn fetch_all_rows<'a, F, O, A>(
-        &'a mut self,
-        q: F,
-    ) -> Result<Vec<O>, sqlx::error::Error>
-    where
-        F: Fn() -> QueryAs<'a, Sqlite, O, A>,
-        A: 'a + IntoArguments<Sqlite>,
-        O: Send + Unpin + for<'r> FromRow<'r, SqliteRow>,
-    {
-        retry_sql_connection_call!(self, |c| q().fetch_all(c))
-    }
-
-    pub async fn execute<'a, F, A>(
-        &'a mut self,
-        q: F,
-    ) -> Result<SqliteQueryResult, sqlx::error::Error>
-    where
-        F: Fn() -> Query<'a, Sqlite, A>,
-        A: 'a + IntoArguments<Sqlite>,
-    {
-        retry_sql_connection_call!(self, |c| q().execute(c))
-    }
 }
 
 impl From<sqlx::error::ErrorKind> for DBViolation {
@@ -341,116 +346,78 @@ impl From<sqlx::Error> for DAOError {
     }
 }
 
-pub struct DbGuard {
-    pool: SqlitePool,
-}
-
-impl DbGuard {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
-    }
-}
-
-impl Drop for DbGuard {
-    fn drop(&mut self) {
-        let keep_failed_db =
-            std::thread::panicking() && std::env::var("KEEP_TEST_DB").is_ok_and(|x| x == "true");
-
-        // scanner and container-image-scanner share the same parent directory in /dev/shm
-        if !keep_failed_db
-            && let Some(path) = self.pool.connect_options().get_filename().parent()
-            && path.starts_with("/dev/shm/")
-        {
-            let active_connections = self.pool.size().saturating_sub(self.pool.num_idle() as u32);
-            if active_connections > 0 {
-                tracing::debug!(active_connections, "DB connections active at shutdown");
-            }
-
-            if let Err(e) = std::fs::remove_dir_all(path) {
-                tracing::warn!("failed to cleanup database: {e}");
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 pub mod tests {
-    use std::str::FromStr;
+    use std::{ops::Deref, sync::Arc};
 
-    use sqlx::{
-        Sqlite, SqlitePool, migrate::Migrator, pool::PoolOptions, sqlite::SqliteConnectOptions,
-    };
+    use sqlx::{SqlitePool, migrate::Migrator};
 
     use crate::{
-        config::DBLocation,
-        database::sqlite::{DbGuard, MIGRATOR},
+        config::SqliteConfiguration,
+        database::sqlite::{MIGRATOR, SqliteDatabase, create_pool, remove_db_files},
     };
 
-    pub async fn create_test_pool(
-        name: &str,
-        migrator: &Migrator,
-        version: Option<i64>,
-    ) -> (SqlitePool, DbGuard) {
-        if let Some(parent) = DBLocation::InMemory.path(name).unwrap().parent() {
-            std::fs::create_dir_all(parent).expect("expected database directory in shm")
-        }
-
-        let options =
-            SqliteConnectOptions::from_str(&DBLocation::InMemory.sqlite_address(name).unwrap())
-                .unwrap()
-                .create_if_missing(true);
-
-        let pool = PoolOptions::<Sqlite>::new()
-            .connect_with(options)
+    // Fully migrated database, as used at runtime.
+    pub async fn create_test_pool(name: &str, migrator: &Migrator) -> Arc<SqliteDatabase> {
+        SqliteDatabase::init(&SqliteConfiguration::default(), name, migrator)
             .await
-            .expect("inmemory database must be available");
-
-        if let Some(version) = version {
-            migrator
-                .run_to(version, &pool)
-                .await
-                .expect("need migrated database scheme");
-        } else {
-            migrator
-                .run(&pool)
-                .await
-                .expect("need migrated database scheme");
-        };
-
-        let guard = DbGuard::new(pool.clone());
-        (pool, guard)
+            .expect("need migrated database scheme")
     }
 
-    async fn create_pool_with_version(version: i64) -> (SqlitePool, DbGuard) {
-        create_test_pool("openvasd", &super::MIGRATOR, Some(version)).await
+    // Bare pool migrated only up to `version`, for migration tests.
+    pub struct TestPool(SqlitePool);
+
+    impl Deref for TestPool {
+        type Target = SqlitePool;
+        fn deref(&self) -> &SqlitePool {
+            &self.0
+        }
+    }
+
+    impl Drop for TestPool {
+        fn drop(&mut self) {
+            remove_db_files(&self.0)
+        }
+    }
+
+    pub async fn create_test_pool_at(name: &str, migrator: &Migrator, version: i64) -> TestPool {
+        let pool = create_pool(&SqliteConfiguration::default(), name)
+            .await
+            .unwrap();
+        migrator
+            .run_to(version, &pool)
+            .await
+            .expect("need migrated database scheme");
+        TestPool(pool)
     }
 
     #[tokio::test]
     async fn test_migration() {
         // run all but the latest database migration
-        let (pool, _guard) = create_pool_with_version(20261001130000).await;
+        let pool = create_test_pool_at("openvasd", &MIGRATOR, 20261001130000).await;
+        let mut conn = pool.acquire().await.unwrap();
 
         let id = sqlx::query("INSERT INTO client_scan_map (scan_id, client_id) VALUES (?, ?)")
             .bind("scan1")
             .bind("client1")
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap()
             .last_insert_rowid();
 
         sqlx::query("INSERT INTO scans (id, auth_data, status, host_all, host_queued, host_alive, host_dead) VALUES (?, '', 'stored', 0, 0, 0, 0)")
             .bind(id)
-            .execute(&pool)
+            .execute(&mut *conn)
             .await
             .unwrap();
 
         // run the rest of the migrations
-        MIGRATOR.run(&pool).await.unwrap();
+        MIGRATOR.run(&mut *conn).await.unwrap();
 
         let (oid, scan_id, client_id): (i64, String, String) =
             sqlx::query_as("SELECT id, scan_id, client_id FROM scans WHERE id = ?")
                 .bind(id)
-                .fetch_one(&pool)
+                .fetch_one(&mut *conn)
                 .await
                 .unwrap();
 

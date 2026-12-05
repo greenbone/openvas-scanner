@@ -25,7 +25,10 @@ use crate::{
         },
     },
     crypt::Crypter,
-    database::dao::{DAOError, Execute, Fetch, RetryExec, StreamFetch},
+    database::{
+        dao::{DAOError, Execute, Fetch, RetryExec, StreamFetch},
+        sqlite::SqliteDatabase,
+    },
 };
 use scannerlib::{
     models,
@@ -81,34 +84,26 @@ pub struct DiscoveredImages {
 /// It then sets the status of that scan to queued and regularly verifies if a scan can be started
 /// when the scan is finished it also sets the status to either succeed or failed.
 pub struct Scheduler {
-    pool: DataBase,
+    db: Arc<SqliteDatabase>,
     config: Arc<Config>,
-    crypter: Arc<Crypter>,
     products: Arc<RwLock<Notus>>,
 }
 
 impl Scheduler {
-    fn new(
-        config: Arc<Config>,
-        crypter: Arc<Crypter>,
-        pool: DataBase,
-        products: Arc<RwLock<Notus>>,
-    ) -> Self {
+    fn new(config: Arc<Config>, db: Arc<SqliteDatabase>, products: Arc<RwLock<Notus>>) -> Self {
         Scheduler {
-            pool,
+            db,
             config,
-            crypter,
             products,
         }
     }
 
     pub fn init(
         config: Arc<Config>,
-        crypter: Arc<Crypter>,
-        pool: DataBase,
+        db: Arc<SqliteDatabase>,
         products: Arc<RwLock<Notus>>,
     ) -> Scheduler {
-        Self::new(config, crypter, pool, products)
+        Self::new(config, db, products)
     }
 }
 
@@ -123,7 +118,7 @@ use crate::container_image_scanner::image::RegistryError;
 impl Scheduler {
     #[cfg(test)]
     pub fn pool(&self) -> DataBase {
-        self.pool.clone()
+        self.db.pool().clone()
     }
 
     #[cfg(test)]
@@ -350,7 +345,8 @@ impl Scheduler {
         let mut interval = time::interval(check_interval);
         let config = self.config.clone();
 
-        let pool = self.pool.clone();
+        // TODO: fix this mess
+        let pool = self.db.pool().clone();
         // ehww....
         let conn = pool.clone();
         let conn = Arc::new(Mutex::new(conn));
@@ -360,7 +356,7 @@ impl Scheduler {
                     let products = self.products.clone();
                     let config = config.clone();
                     let conn = conn.clone();
-                    tokio::spawn(Self::start_scans(config, self.crypter.clone(), conn, products));
+                    tokio::spawn(Self::start_scans(config, self.db.crypter().clone(), conn, products));
                 }
                 else => {
                     debug!("Channel closed, good bye");

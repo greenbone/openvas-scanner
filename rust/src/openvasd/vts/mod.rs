@@ -11,7 +11,6 @@ use std::{
     sync::Arc,
 };
 
-use scannerlib::Promise;
 use scannerlib::feed::{HashSumFileItem, HashSumNameLoader, check_signature};
 use scannerlib::nasl::syntax::Loader;
 use scannerlib::notus::advisory_loader;
@@ -27,7 +26,7 @@ use crate::api::{states::Feed, stream::StreamResult};
 use crate::config::Config;
 pub mod orchestrator;
 pub mod redis;
-use crate::database::sqlite::DataBase;
+use crate::database::sqlite::SqliteDatabase;
 use crate::json_stream;
 use crate::vts::orchestrator::WorkerError;
 
@@ -52,7 +51,9 @@ where
 
 pub trait Plugin: serde::Serialize {
     fn oid(&self) -> &str;
-    fn advisory(&self) -> Option<&VulnerabilityData>;
+    fn into_advisory(self) -> Option<VulnerabilityData>
+    where
+        Self: Sized;
     fn vulnerability_test(&self) -> Option<&VTData>;
     fn hashsum(&self) -> &str;
 }
@@ -62,7 +63,7 @@ impl Plugin for VTData {
         &self.oid
     }
 
-    fn advisory(&self) -> Option<&VulnerabilityData> {
+    fn into_advisory(self) -> Option<VulnerabilityData> {
         None
     }
 
@@ -84,7 +85,7 @@ impl Plugin for VulnerabilityData {
         &self.adv.oid
     }
 
-    fn advisory(&self) -> Option<&VulnerabilityData> {
+    fn into_advisory(self) -> Option<VulnerabilityData> {
         Some(self)
     }
 
@@ -121,7 +122,7 @@ where
 }
 
 /// Initializes endpoints, spawns background task for feed verification.
-pub async fn init(pool: DataBase, config: &Config) -> (orchestrator::Communicator, Feed) {
+pub async fn init(db: Arc<SqliteDatabase>, config: &Config) -> (orchestrator::Communicator, Feed) {
     let snapshot = Arc::new(std::sync::RwLock::new(FeedState::Unknown));
     match config.scanner.scanner_type {
         ScannerType::Openvas => {
@@ -135,18 +136,18 @@ pub async fn init(pool: DataBase, config: &Config) -> (orchestrator::Communicato
             let socket = get_redis_socket().await;
             let plugins_folder = get_plugins_folder().await;
             let fetcher = redis::RedisPluginHandler::new(socket, plugins_folder);
-            let worker = crate::database::sqlite::vts::FeedSynchronizer::new(pool, config);
+            let worker = crate::database::sqlite::vts::FeedSynchronizer::new(db, config);
             _init(config, fetcher, worker, snapshot).await
         }
         // For OSPD we actually don't need a communicator at all, however as we are facing out OSPD
         // altogether the effort of getting rid of that seems not worth it.
         ScannerType::Openvasd => {
             let fetcher = crate::database::sqlite::vts::SqlPluginStorage::with_plugin_feed(
-                pool.clone(),
+                db.clone(),
                 config.feed.path.clone(),
                 config.feed.signature_check,
             );
-            let worker = crate::database::sqlite::vts::FeedSynchronizer::new(pool, config);
+            let worker = crate::database::sqlite::vts::FeedSynchronizer::new(db, config);
             _init(config, fetcher, worker, snapshot).await
         }
         ScannerType::Lambda => panic!("Invalid Scanner type"),
@@ -154,9 +155,9 @@ pub async fn init(pool: DataBase, config: &Config) -> (orchestrator::Communicato
 }
 
 pub trait PluginStorer {
-    fn prepare_feed(&self, hash: &FeedHash) -> Promise<Result<(), WorkerError>>;
-    fn store_hash(&self, hash: &FeedHash) -> Promise<Result<(), WorkerError>>;
-    fn store_plugin<T>(&self, hash: &FeedHash, plugin: T) -> Promise<Result<(), WorkerError>>
+    async fn prepare_feed(&self, hash: &FeedHash) -> Result<(), WorkerError>;
+    async fn store_hash(&self, hash: &FeedHash) -> Result<(), WorkerError>;
+    async fn store_plugins<T>(&self, hash: &FeedHash, plugin: Vec<T>) -> Result<(), WorkerError>
     where
         T: Plugin + Send + Sync + 'static;
 }
@@ -167,13 +168,25 @@ pub(crate) fn pending_hash(hash: &FeedHash) -> FeedHash {
     pending
 }
 
+async fn fill_batch<T>(rx: &mut tokio::sync::mpsc::Receiver<T>, size: usize) -> Vec<T> {
+    let mut batch = Vec::with_capacity(size);
+    loop {
+        let limit = size - batch.len();
+        if limit == 0 || rx.recv_many(&mut batch, limit).await == 0 {
+            return batch;
+        }
+    }
+}
+
 async fn synchronize_json<F, T, PS>(ps: &PS, hash: &FeedHash, f: F) -> Result<(), WorkerError>
 where
     F: Fn(std::sync::mpsc::Sender<T>) -> Result<(), WorkerError> + Send + 'static,
     T: Plugin + Send + Sync + 'static,
     PS: PluginStorer + Send + Sync + 'static,
 {
-    let (tx_async, mut rx_async) = tokio::sync::mpsc::channel::<T>(1);
+    const BATCH_SIZE: usize = 5000;
+
+    let (tx_async, mut rx_async) = tokio::sync::mpsc::channel::<T>(BATCH_SIZE);
 
     let (tx_blocking, rx_blocking) = std::sync::mpsc::channel::<T>();
 
@@ -189,8 +202,12 @@ where
 
     let serde_handler = tokio::task::spawn_blocking(move || f(tx_blocking));
 
-    while let Some(plugin) = rx_async.recv().await {
-        ps.store_plugin(hash, plugin).await?;
+    loop {
+        let batch = fill_batch(&mut rx_async, BATCH_SIZE).await;
+        if batch.is_empty() {
+            break;
+        }
+        ps.store_plugins(hash, batch).await?;
     }
 
     serde_handler
@@ -425,8 +442,8 @@ impl Plugin for VTDataMessage {
         self.item.oid()
     }
 
-    fn advisory(&self) -> Option<&VulnerabilityData> {
-        self.item.advisory()
+    fn into_advisory(self) -> Option<VulnerabilityData> {
+        self.item.into_advisory()
     }
 
     fn vulnerability_test(&self) -> Option<&VTData> {

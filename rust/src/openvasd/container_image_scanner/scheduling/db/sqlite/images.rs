@@ -313,10 +313,11 @@ mod test {
         let validate = async |rounds, ids| {
             for _ in 0..rounds {
                 for id in &ids {
-                    let mut requested = DBImages::new(&pool, (fakes.entry.crypter.as_ref(), 0, 1))
-                        .exec()
-                        .await
-                        .unwrap();
+                    let mut requested =
+                        DBImages::new(&pool, (fakes.entry.db.crypter().as_ref(), 0, 1))
+                            .exec()
+                            .await
+                            .unwrap();
                     assert_eq!(requested.len(), 1);
                     let rid = requested.pop().unwrap().0;
                     assert_eq!(id, &rid.id);
