@@ -322,4 +322,148 @@ mod tests {
         let decrypted = Encrypted::try_from(encrypted).unwrap();
         assert_eq!(decrypted.data, credentials.as_bytes());
     }
+
+    // Fixed test vectors guaranteeing that credentials written by older releases stay readable.
+    //
+    // The vectors were generated independently of this code base: PBKDF2, ChaCha20 and
+    // ChaCha20Poly1305 with Python `cryptography`, Argon2id with `openssl kdf`. They must never be
+    // regenerated with the code under test, otherwise they stop proving backwards compatibility.
+    mod vectors {
+        use scannerlib::models;
+
+        use crate::crypt::{Crypt, Crypter, Encrypted, ParseError};
+
+        const KEYPHRASE: &[u8] = b"my secret key";
+        // Salt used for the v2 vector: bytes 0x00..=0x0f
+        const V2_SALT: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+        // Contains whitespace, an escaped quote and a non-ASCII character on purpose.
+        const PLAIN: &str =
+            r#"[{"service":"generic","up":{"username":"admin","password":"p@ss w\"ord ü"}}]"#;
+
+        // Legacy v1 format without a version prefix, as written by releases <= 23.50.25.
+        // Nonce: bytes 0x01..=0x0c
+        const V1_LEGACY: &str = "AQIDBAUGBwgJCgsM aFEfXKIp1sI0XMmVFpiiWP6Y52NjkCwzTZZHlPmzzTG38R6/9xkQlvJhhrl9JhxCgXZrxJKk5rmRySLY2ASyAIls47djL8ufft9xii0=";
+
+        // Nonce: bytes 0x65..=0x70
+        const V2: &str = "2 ZWZnaGlqa2xtbm9w VFCfDB9hLl+hW9NJYiVvYkEoY7OMtVwEtcUmh+GHGYubrOaAKwnFtFeAPTC+FxzYVD1j1/DDCSsvpIV2zRRV3Sut4Pwn76BZtyVjv7x2oAHPFp5hzOlXfNRLwwJA";
+
+        fn expected_credentials() -> Vec<models::Credential> {
+            vec![models::Credential {
+                service: models::Service::Generic,
+                port: None,
+                credential_type: models::CredentialType::UP {
+                    username: "admin".to_string(),
+                    password: "p@ss w\"ord ü".to_string(),
+                    privilege: None,
+                },
+            }]
+        }
+
+        fn crypter(keyphrase: &[u8]) -> Crypter {
+            Crypter::new(keyphrase, &V2_SALT).unwrap()
+        }
+
+        async fn decrypt(crypter: &Crypter, stored: &str) -> anyhow::Result<Vec<u8>> {
+            crypter.decrypt(Encrypted::try_from(stored)?).await
+        }
+
+        async fn assert_decrypts_to_credentials(crypter: &Crypter, stored: &str) {
+            let plain = decrypt(crypter, stored).await.unwrap();
+            assert_eq!(String::from_utf8(plain.clone()).unwrap(), PLAIN);
+            let credentials: Vec<models::Credential> = serde_json::from_slice(&plain).unwrap();
+            assert_eq!(credentials, expected_credentials());
+        }
+
+        #[tokio::test]
+        async fn v0_plain_json() {
+            assert_decrypts_to_credentials(
+                &crypter(KEYPHRASE),
+                &format!("0 MDAwMDAwMDAwMDAw {PLAIN}"),
+            )
+            .await;
+            // the keyphrase is irrelevant for unencrypted data
+            assert_decrypts_to_credentials(
+                &crypter(b"other"),
+                &format!("0 MDAwMDAwMDAwMDAw {PLAIN}"),
+            )
+            .await;
+        }
+
+        #[tokio::test]
+        async fn v1_legacy_without_version_prefix() {
+            assert_eq!(Encrypted::try_from(V1_LEGACY).unwrap().version, 1);
+            assert_decrypts_to_credentials(&crypter(KEYPHRASE), V1_LEGACY).await;
+        }
+
+        #[tokio::test]
+        async fn v1_with_version_prefix() {
+            assert_decrypts_to_credentials(&crypter(KEYPHRASE), &format!("1 {V1_LEGACY}")).await;
+        }
+
+        #[tokio::test]
+        async fn v1_wrong_keyphrase_is_not_valid_json() {
+            // ChaCha20 is not authenticated, a wrong key results in garbage instead of an error
+            let plain = decrypt(&crypter(b"wrong key"), V1_LEGACY).await.unwrap();
+            assert_ne!(plain, PLAIN.as_bytes());
+            assert!(serde_json::from_slice::<Vec<models::Credential>>(&plain).is_err());
+        }
+
+        #[tokio::test]
+        async fn v2() {
+            assert_decrypts_to_credentials(&crypter(KEYPHRASE), V2).await;
+        }
+
+        #[tokio::test]
+        async fn v2_wrong_keyphrase_fails() {
+            assert!(decrypt(&crypter(b"wrong key"), V2).await.is_err());
+        }
+
+        #[tokio::test]
+        async fn v2_wrong_salt_fails() {
+            let crypter = Crypter::new(KEYPHRASE, &[0u8; 16]).unwrap();
+            assert!(decrypt(&crypter, V2).await.is_err());
+        }
+
+        #[tokio::test]
+        async fn v2_tampered_ciphertext_fails() {
+            let mut tampered = V2.to_string();
+            // flip a character inside the base64 ciphertext (keeps the base64 valid)
+            let pos = tampered.len() - 10;
+            let replacement = if &tampered[pos..pos + 1] == "A" {
+                "B"
+            } else {
+                "A"
+            };
+            tampered.replace_range(pos..pos + 1, replacement);
+            assert!(decrypt(&crypter(KEYPHRASE), &tampered).await.is_err());
+        }
+
+        #[tokio::test]
+        async fn v2_missing_version_prefix_is_treated_as_v1() {
+            // documents the legacy format handling: a v2 ciphertext without prefix is parsed as v1
+            // and therefore can not be decrypted correctly
+            let without_prefix = V2.strip_prefix("2 ").unwrap();
+            let plain = decrypt(&crypter(KEYPHRASE), without_prefix).await.unwrap();
+            assert_ne!(plain, PLAIN.as_bytes());
+        }
+
+        #[tokio::test]
+        async fn latest_version_round_trip_produces_versioned_output() {
+            let crypter = crypter(KEYPHRASE);
+            let encrypted = crypter.encrypt(PLAIN.as_bytes().to_vec()).await.unwrap();
+            let stored = encrypted.to_string();
+            assert!(stored.starts_with(&format!("{} ", super::super::VERSION)));
+            assert_decrypts_to_credentials(&crypter, &stored).await;
+        }
+
+        #[test]
+        fn unknown_version_is_rejected() {
+            let stored = format!("{} {}", super::super::VERSION + 1, V1_LEGACY);
+            assert_eq!(
+                Encrypted::try_from(stored).unwrap_err(),
+                ParseError::InvalidVersion
+            );
+        }
+    }
 }
