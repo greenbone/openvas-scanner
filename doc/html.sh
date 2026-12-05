@@ -24,7 +24,7 @@ print_progress() {
         echo -ne " " >&2
     done
     echo -ne "]$percent%" >&2
-    if [ $cfiles == $nfiles ]
+    if ((cfiles == nfiles))
     then
         echo -ne "\ndone.\n" >&2
     else
