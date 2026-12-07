@@ -9,7 +9,6 @@
 use std::{net::SocketAddr, sync::Arc};
 
 use crate::config;
-use crate::database::sqlite::DbGuard;
 
 use axum_server::{
     Handle,
@@ -38,7 +37,6 @@ pub mod routes;
 
 /// The current API version.
 pub const API_VERSION: &str = "1";
-pub type InternalIdentifier = String;
 
 /// Main API configuration.
 pub struct ApiConfig {
@@ -62,9 +60,6 @@ pub struct ApiConfig {
     pub notus: Arc<RwLock<scannerlib::notus::Notus>>,
     /// Enables the `GET /scans` and `GET /container-image-scanner` routes.
     pub enable_additional_routes: bool,
-    /// Drop guard to guarantee inmemory database deletion
-    // TODO: temporary placement until the larger database access refactor
-    pub _guard: Option<DbGuard>,
 }
 
 /// Main API entry point.
@@ -135,8 +130,8 @@ pub async fn run(cfg: &ApiConfig) -> anyhow::Result<i32> {
     };
 
     // Gracefully shutdown the database pools
-    cfg.scanner.pool.close().await;
-    cfg.image_scanner.pool.close().await;
+    cfg.scanner.db.pool().close().await;
+    cfg.image_scanner.db.pool().close().await;
 
     // A non-error termination of axum_serve::serve can only be triggered by a signal
     signal_rx

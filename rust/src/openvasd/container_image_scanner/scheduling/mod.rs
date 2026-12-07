@@ -6,12 +6,7 @@ use container_image_scanner::{
     image,
     image::{Credential, Image, ImageID},
 };
-use futures::StreamExt;
-use tokio::{
-    sync::{Mutex, RwLock},
-    task::JoinSet,
-    time,
-};
+use tokio::{sync::RwLock, task::JoinSet, time};
 use tracing::{debug, instrument, warn};
 
 use crate::{
@@ -19,39 +14,30 @@ use crate::{
         self,
         image::{DockerV2Registry, ImageParseError, ImageState},
         messages::CustomerMessage,
-        scheduling::{
-            db::{DataBase, images::DBImages, preferences::DBPreferences, scan::DBScan},
-            scanner::{ScannerArchImageError, ScannerError},
-        },
+        scheduling::scanner::{ScannerArchImageError, ScannerError},
     },
-    crypt::Crypter,
-    database::dao::{DAOError, Execute, Fetch, RetryExec, StreamFetch},
+    database::sqlite::SqliteDatabase,
 };
-use scannerlib::{
-    models,
-    notus::{Notus, NotusError},
-};
+use scannerlib::notus::{Notus, NotusError};
 
-// TODO: refactor, this got a bit too messy
-pub mod db;
 mod scanner;
 
-pub async fn image_failed(pool: &DataBase, id: &ImageID) {
-    if let Err(error) = DBImages::new(pool, (id, ImageState::Failed))
-        .retry_exec()
-        .await
-    {
-        tracing::warn!(%error, "Unable to set status to failed.")
+async fn set_image_state(db: &SqliteDatabase, id: &ImageID, state: ImageState) {
+    let result = match db.conn().await {
+        Ok(mut conn) => conn.cis_set_image_state(id, state).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = result {
+        tracing::warn!(%error, state = state.as_ref(), "Unable to set image status.")
     }
 }
 
-pub async fn image_success(pool: &DataBase, id: &ImageID) {
-    if let Err(error) = DBImages::new(pool, (id, ImageState::Succeeded))
-        .retry_exec()
-        .await
-    {
-        tracing::warn!(%error, "Unable to set status to succeeded.")
-    }
+pub async fn image_failed(db: &SqliteDatabase, id: &ImageID) {
+    set_image_state(db, id, ImageState::Failed).await
+}
+
+pub async fn image_success(db: &SqliteDatabase, id: &ImageID) {
+    set_image_state(db, id, ImageState::Succeeded).await
 }
 
 #[derive(Debug, Clone)]
@@ -81,34 +67,26 @@ pub struct DiscoveredImages {
 /// It then sets the status of that scan to queued and regularly verifies if a scan can be started
 /// when the scan is finished it also sets the status to either succeed or failed.
 pub struct Scheduler {
-    pool: DataBase,
+    db: Arc<SqliteDatabase>,
     config: Arc<Config>,
-    crypter: Arc<Crypter>,
     products: Arc<RwLock<Notus>>,
 }
 
 impl Scheduler {
-    fn new(
-        config: Arc<Config>,
-        crypter: Arc<Crypter>,
-        pool: DataBase,
-        products: Arc<RwLock<Notus>>,
-    ) -> Self {
+    fn new(config: Arc<Config>, db: Arc<SqliteDatabase>, products: Arc<RwLock<Notus>>) -> Self {
         Scheduler {
-            pool,
+            db,
             config,
-            crypter,
             products,
         }
     }
 
     pub fn init(
         config: Arc<Config>,
-        crypter: Arc<Crypter>,
-        pool: DataBase,
+        db: Arc<SqliteDatabase>,
         products: Arc<RwLock<Notus>>,
     ) -> Scheduler {
-        Self::new(config, crypter, pool, products)
+        Self::new(config, db, products)
     }
 }
 
@@ -122,8 +100,8 @@ use crate::container_image_scanner::image::RegistryError;
 
 impl Scheduler {
     #[cfg(test)]
-    pub fn pool(&self) -> DataBase {
-        self.pool.clone()
+    pub fn db(&self) -> Arc<SqliteDatabase> {
+        self.db.clone()
     }
 
     #[cfg(test)]
@@ -137,23 +115,35 @@ impl Scheduler {
     }
 
     async fn registry(
-        pool: &DataBase,
+        db: &SqliteDatabase,
         id: &str,
         credentials: Option<Credential>,
     ) -> Result<DockerV2Registry, RegistryError> {
-        let result = DBPreferences::new(pool, id.to_owned())
-            .stream_fetch()
-            .filter_map(|x| async move { x.ok() });
-        let prefs = image::RegistryPreference::parse_preferences(result).await;
+        let keys = image::RegistryPreference::ALL.map(|x| x.key());
+        let preferences = match id.parse::<i64>() {
+            Ok(oid) => db
+                .get_preferences(oid, &keys)
+                .await
+                .unwrap_or_else(|error| {
+                    warn!(%error, id, "Unable to fetch preferences, continuing without.");
+                    Vec::new()
+                }),
+            Err(error) => {
+                warn!(%error, id, "Invalid scan id, continuing without preferences.");
+                Vec::new()
+            }
+        };
+        let prefs =
+            image::RegistryPreference::parse_preferences(futures::stream::iter(preferences)).await;
         DockerV2Registry::initialize(credentials, prefs)
     }
 
     #[instrument(skip_all, fields(id = pimage.id))]
     async fn resolve_all_images(
-        pool: DataBase,
+        db: &SqliteDatabase,
         pimage: &ProcessingImage,
     ) -> Result<DiscoveredImages, ExternalError> {
-        let registry = Self::registry(&pool, &pimage.id, pimage.credentials.clone()).await?;
+        let registry = Self::registry(db, &pimage.id, pimage.credentials.clone()).await?;
         let mut discovered = DiscoveredImages::default();
         for image in &pimage.image {
             let image = match image {
@@ -181,20 +171,17 @@ impl Scheduler {
 
     #[instrument(skip_all, fields(id=image.id))]
     pub(crate) async fn resolve_and_store_images(
-        pool: DataBase,
+        db: &SqliteDatabase,
         image: ProcessingImage,
-    ) -> Result<(), DAOError> {
+    ) -> anyhow::Result<()> {
         let id = &image.id as &str;
-        DBScan::new(&pool, (id, models::Phase::Running))
-            .retry_exec()
-            .await?;
-        tracing::debug!("Set to running.");
-        let discovered = match Self::resolve_all_images(pool.clone(), &image).await {
+        let oid: i64 = id.parse()?;
+        // The scan is already running. No session is held
+        // while the registry is queried.
+        let discovered = match Self::resolve_all_images(db, &image).await {
             Err(e) => {
                 warn!(error=%e, ids=?image.id, "Unable to initialize registry. Setting scan to failed.");
-                return DBScan::new(&pool, (id, models::Phase::Failed))
-                    .retry_exec()
-                    .await;
+                return db.conn().await?.cis_fail_scan(oid).await;
             }
             Ok(x) => x,
         };
@@ -204,50 +191,49 @@ impl Scheduler {
                 DiscoveryError::Registry(error) => error.registry.clone(),
             };
             CustomerMessage::error(registry, error.to_string(), None)
-                .store(&pool, id)
+                .store(db, id)
                 .await;
         }
-        DBScan::new(&pool, (id, &discovered)).retry_exec().await
+        let mut tx = db.tx().await?;
+        tx.cis_set_scan_images(oid, &discovered).await?;
+        tx.commit().await
     }
 
     pub(crate) async fn start_scans(
         config: Arc<Config>,
-        crypter: Arc<Crypter>,
-        conn: Arc<Mutex<DataBase>>,
+        db: Arc<SqliteDatabase>,
         products: Arc<RwLock<Notus>>,
     ) {
         tracing::trace!("checking for requested and scanning");
-        // Keeps fetching and resolving the images exclusive,
-        // only one scheduling tick at a time can request new scans.
-        let guard = conn.lock().await;
-        let pool = guard.clone();
-
-        let requested = match DBImages::new(&pool, (crypter.as_ref(), config.max_scans))
-            .fetch()
-            .await
-        {
-            Ok(r) => r,
+        // Ticks may overlap: starting a scan and claiming images are single atomic statements
+        // that enforce max_scans and the image limits in the database, so no lock is needed.
+        let requested = match db.conn().await {
+            Ok(mut conn) => conn.cis_start_requested_scan(config.max_scans).await,
+            Err(error) => Err(error),
+        };
+        match requested {
+            Ok(Some(r)) => {
+                if let Err(error) = Self::resolve_and_store_images(&db, r).await {
+                    tracing::warn!(%error, "Unable to set image status after fetching the images");
+                }
+            }
+            Ok(None) => {}
             Err(error) => {
                 tracing::warn!(%error, "Unable to fetch images from the DB");
                 return;
             }
-        };
-        let catalog_pool = pool.clone();
-        for r in requested {
-            if let Err(error) = Self::resolve_and_store_images(catalog_pool.clone(), r).await {
-                tracing::warn!(%error, "Unable to set image status after fetching the images");
-            }
         }
 
-        let scan_pool = pool.clone();
-        let running_scans = Self::scan_images(config, crypter, scan_pool, products).await;
-        drop(guard);
+        let running_scans = Self::scan_images(config, db.clone(), products).await;
 
         // wait for all jobs to be completed
         running_scans.join_all().await;
 
-        // This is atomic and doesn't need to be in the lock
-        if let Err(error) = DBScan::new(&pool, models::Phase::Succeeded).exec().await {
+        let finished = match db.conn().await {
+            Ok(mut conn) => conn.cis_finish_scans().await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = finished {
             tracing::warn!(%error, "Unable to set scans to finished");
         }
     }
@@ -255,24 +241,24 @@ impl Scheduler {
     #[instrument(skip_all, fields(id=id.id(), image=id.image()))]
     async fn scan_image(
         config: Arc<Config>,
-        pool: DataBase,
+        db: &SqliteDatabase,
         products: Arc<RwLock<Notus>>,
         id: &ImageID,
         credentials: Option<Credential>,
     ) {
-        match Self::registry(&pool, id.id(), credentials).await {
+        match Self::registry(db, id.id(), credentials).await {
             Ok(registry) => {
                 let registry = InitializedRegistry { id, registry };
 
-                match scanner::scan_image(config.clone(), pool.clone(), products, &registry).await {
+                match scanner::scan_image(config.clone(), db, products, &registry).await {
                     Ok(_) => {
-                        image_success(&pool, id).await;
+                        image_success(db, id).await;
                     }
                     Err(err) => {
                         if err.iter().any(ScannerError::consider_failure_reason) {
-                            image_failed(&pool, id).await;
+                            image_failed(db, id).await;
                         } else {
-                            image_success(&pool, id).await;
+                            image_success(db, id).await;
                         }
                         for e in err {
                             if let ScannerError::Image(ScannerArchImageError::Notus(
@@ -284,7 +270,7 @@ impl Scheduler {
                                 tracing::error!(error=%e, "Scan failed due to error.");
                             }
                             CustomerMessage::error(Some(id.image.clone()), format!("{e}"), None)
-                                .store(&pool, id.id())
+                                .store(db, id.id())
                                 .await;
                         }
                     }
@@ -300,23 +286,19 @@ impl Scheduler {
 
     async fn scan_images(
         config: Arc<Config>,
-        crypter: Arc<Crypter>,
-        pool: DataBase,
+        db: Arc<SqliteDatabase>,
         products: Arc<RwLock<Notus>>,
     ) -> JoinSet<()> {
         let mut js = JoinSet::new();
 
-        let scans = match DBImages::new(
-            &pool,
-            (
-                crypter.as_ref(),
-                config.image_max_scanning(),
-                config.image_batch_size(),
-            ),
-        )
-        .exec()
-        .await
-        {
+        let claimed = match db.conn().await {
+            Ok(mut conn) => {
+                conn.cis_claim_images(config.image_max_scanning(), config.image_batch_size())
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        let scans = match claimed {
             Ok(x) => x,
             Err(error) => {
                 tracing::warn!(%error, "Unable to set images to running.");
@@ -325,11 +307,11 @@ impl Scheduler {
         };
 
         for (id, credentials) in scans {
-            let pool = pool.clone();
+            let db = db.clone();
             let config = config.clone();
             let products = products.clone();
             js.spawn(async move {
-                Self::scan_image(config, pool.clone(), products, &id, credentials).await;
+                Self::scan_image(config, &db, products, &id, credentials).await;
             });
         }
         js
@@ -350,17 +332,12 @@ impl Scheduler {
         let mut interval = time::interval(check_interval);
         let config = self.config.clone();
 
-        let pool = self.pool.clone();
-        // ehww....
-        let conn = pool.clone();
-        let conn = Arc::new(Mutex::new(conn));
         loop {
             tokio::select! {
                 _ = interval.tick() => {
                     let products = self.products.clone();
                     let config = config.clone();
-                    let conn = conn.clone();
-                    tokio::spawn(Self::start_scans(config, self.crypter.clone(), conn, products));
+                    tokio::spawn(Self::start_scans(config, self.db.clone(), products));
                 }
                 else => {
                     debug!("Channel closed, good bye");

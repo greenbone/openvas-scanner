@@ -4,7 +4,7 @@
 
 pub mod config;
 mod detection;
-mod image;
+pub mod image;
 mod messages;
 mod notus;
 mod scheduling;
@@ -14,84 +14,69 @@ pub use config::Config;
 #[cfg(test)]
 pub(crate) use image::DockerRegistryV2Mock;
 pub(crate) use scannerlib::{ExternalError, PromiseRef, Streamer};
-pub use scheduling::db::scan::DBScan;
 
 use std::sync::Arc;
 
-use crate::{api::states::ScannerBridge, crypt::Crypter};
+use crate::{api::states::ScannerBridge, database::sqlite::SqliteDatabase};
 use scannerlib::notus::Notus;
 use scheduling::Scheduler;
+pub(crate) use scheduling::{DiscoveredImages, ProcessingImage};
 use sqlx::migrate::Migrator;
 
-static MIGRATOR: Migrator = sqlx::migrate!("./src/openvasd/container_image_scanner/migrations");
+pub(crate) static MIGRATOR: Migrator =
+    sqlx::migrate!("./src/openvasd/container_image_scanner/migrations");
 
 pub async fn init(
     products: Arc<tokio::sync::RwLock<Notus>>,
     config: Config,
 ) -> anyhow::Result<ScannerBridge> {
-    let pool =
-        crate::database::sqlite::create_pool(&config.database, "container-image-scanner").await?;
-    MIGRATOR.run(&pool).await?;
+    let db = SqliteDatabase::init(&config.database, "container-image-scanner", &MIGRATOR).await?;
 
-    let crypter = Arc::new(Crypter::from_config(&config.database, &pool).await?);
-    let scheduler = Scheduler::init(config.into(), crypter.clone(), pool.clone(), products);
+    let scheduler = Scheduler::init(config.into(), db.clone(), products);
     tokio::spawn(scheduler.run());
 
-    Ok(ScannerBridge::new(pool, crypter, None))
+    Ok(ScannerBridge::new(db, None))
 }
 
 #[cfg(test)]
 pub mod scans_utils {
     use std::sync::Arc;
-    use tokio::sync::Mutex;
 
     use crate::{
         api::states::ScannerBridge,
         container_image_scanner::{
             Config,
             image::{DockerRegistryV2Mock, RegistryPreference},
-            scheduling::{
-                Scheduler,
-                db::{DataBase, tests::create_pool},
-            },
+            scheduling::Scheduler,
         },
-        crypt::Crypter,
-        database::sqlite::DbGuard,
+        database::sqlite::{SqliteDatabase, cis::tests::create_pool},
     };
     use scannerlib::models;
     use scannerlib::notus::products_loader;
 
     async fn in_memory_scheduler_and_scan(
         config: crate::container_image_scanner::Config,
-    ) -> (Scheduler, ScannerBridge, DbGuard) {
-        let (pool, guard) = create_pool().await;
+    ) -> (Scheduler, ScannerBridge) {
+        let pool = create_pool().await;
         let products_path: &str =
             concat!(env!("CARGO_MANIFEST_DIR"), "/examples/feed/notus/products");
 
-        let crypter = Arc::new(
-            Crypter::from_config(&config.database, &pool)
-                .await
-                .expect("crypter must be available"),
-        );
         let scheduler = Scheduler::init(
             config.into(),
-            crypter.clone(),
             pool.clone(),
             products_loader(products_path, false),
         );
         let scans = ScannerBridge {
-            pool: pool.clone(),
-            crypter,
+            db: pool.clone(),
             scheduler: None,
         };
-        (scheduler, scans, guard)
+        (scheduler, scans)
     }
 
     pub struct Fakes {
         registry: DockerRegistryV2Mock,
         pub entry: ScannerBridge,
         pub scheduler: Scheduler,
-        _guard: DbGuard,
     }
 
     impl Fakes {
@@ -149,13 +134,12 @@ pub mod scans_utils {
 
         pub async fn init_with_config(config: Config) -> Self {
             let registry = DockerRegistryV2Mock::serve_default().await;
-            let (scheduler, entry, guard) = in_memory_scheduler_and_scan(config).await;
+            let (scheduler, entry) = in_memory_scheduler_and_scan(config).await;
 
             Self {
                 registry,
                 entry,
                 scheduler,
-                _guard: guard,
             }
         }
 
@@ -165,12 +149,10 @@ pub mod scans_utils {
         }
 
         pub async fn run_scheduler_rounds(&self, rounds: usize) {
-            let conn = Arc::new(Mutex::new(self.scheduler.pool()));
             for _ in 0..rounds {
                 Scheduler::start_scans(
                     self.scheduler.config(),
-                    self.entry.crypter.clone(),
-                    conn.clone(),
+                    self.scheduler.db(),
                     self.scheduler.products(),
                 )
                 .await;
@@ -260,8 +242,8 @@ pub mod scans_utils {
                 ..Default::default()
             }
         }
-        pub fn pool(&self) -> DataBase {
-            self.scheduler.pool()
+        pub fn db(&self) -> Arc<SqliteDatabase> {
+            self.scheduler.db()
         }
 
         #[allow(dead_code)]
@@ -340,9 +322,12 @@ mod test {
             .await
             .expect("scans must be added");
         let result = entry.post_scan(CLIENT_ID, &scan).await;
+        let err = result.expect_err("expected duplicate id result");
         assert!(
-            matches!(result, Err(crate::database::dao::DAOError::DBViolation(_))),
-            "expected duplicate id result"
+            err.downcast_ref::<sqlx::Error>()
+                .and_then(|e| e.as_database_error())
+                .is_some_and(|e| e.is_unique_violation()),
+            "expected UNIQUE (client_id, scan_id) violation, got {err:#}"
         );
     }
 
@@ -457,7 +442,7 @@ mod test {
 
         let count: i64 = query_scalar("SELECT count(id) FROM scans WHERE id = ?")
             .bind(scan_id)
-            .fetch_one(&fakes.entry.pool)
+            .fetch_one(fakes.entry.db.pool())
             .await
             .expect("scan must be in the DB");
         assert_eq!(count, 0);

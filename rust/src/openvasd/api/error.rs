@@ -72,6 +72,54 @@ impl ApiError {
     }
 }
 
+impl From<sqlx::Error> for ApiError {
+    fn from(err: sqlx::Error) -> Self {
+        ApiError::Database(err.into())
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(err: anyhow::Error) -> Self {
+        // Each `downcast` returns `Err(err)` on a miss, so we can chain them.
+        let err = match err.downcast::<ApiError>() {
+            Ok(e) => return e,
+            Err(err) => err,
+        };
+        let err = match err.downcast::<DAOError>() {
+            Ok(e) => return ApiError::Database(e),
+            Err(err) => err,
+        };
+        // Raw sqlx errors go through the existing `From<sqlx::Error> for DAOError`,
+        // so unique violations become DBViolation -> 409, and so on.
+        let err = match err.downcast::<sqlx::Error>() {
+            Ok(e) => return ApiError::Database(e.into()),
+            Err(err) => err,
+        };
+        let err = match err.downcast::<NotusError>() {
+            Ok(e) => return ApiError::Notus(e),
+            Err(err) => err,
+        };
+        let err = match err.downcast::<WorkerError>() {
+            Ok(e) => return ApiError::VtsError(e),
+            Err(err) => err,
+        };
+        let err = match err.downcast::<tokio::task::JoinError>() {
+            Ok(e) => return ApiError::JoinError(e),
+            Err(err) => err,
+        };
+        let err = match err.downcast::<SendError<scheduling::Message>>() {
+            Ok(e) => return ApiError::Scheduling(e),
+            Err(err) => err,
+        };
+
+        // Fallback: there is no generic variant, so reuse the internal-error path.
+        tracing::warn!(error = ?err, "Unmapped internal error");
+        ApiError::Database(DAOError::Infrastructure(
+            crate::database::dao::InfrastructureReason::Error(format!("{err:#}")),
+        ))
+    }
+}
+
 /// JSON encoded error representation
 #[derive(Serialize)]
 pub struct ErrorJson {

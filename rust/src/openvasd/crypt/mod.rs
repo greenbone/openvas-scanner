@@ -21,12 +21,12 @@
 use async_trait::async_trait;
 use std::fmt::Display;
 
-use sqlx::Sqlite;
+use sqlx::{Sqlite, SqlitePool};
 
 use v1::V1Crypter;
 use v2::V2Crypter;
 
-use crate::{config::SqliteConfiguration, database::sqlite::DataBase};
+use crate::config::SqliteConfiguration;
 
 mod v1;
 mod v2;
@@ -58,7 +58,7 @@ impl Crypter {
 
     pub async fn from_config(
         config: &SqliteConfiguration,
-        pool: &DataBase,
+        pool: &SqlitePool,
     ) -> anyhow::Result<Crypter> {
         // fallback keyphrase and salt in case they are not set in the config
         //

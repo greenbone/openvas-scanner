@@ -21,29 +21,22 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use api::Authentication;
 use config::Config;
-use database::sqlite;
 use scannerlib::utils::version::show_version;
 
-use crate::{api::ApiConfig, database::sqlite::DbGuard};
+use crate::{
+    api::ApiConfig,
+    database::sqlite::{MIGRATOR, SqliteDatabase},
+};
 
 /// Initializes all dependencies required to serve the API.
 pub async fn init_api(config: Config) -> Result<ApiConfig> {
     let notus = notus::init(&config);
-    let pool = sqlite::init(&config).await?;
-    let (sender, feed) = vts::init(pool.clone(), &config).await;
-    let scanner = scans::init(pool.clone(), &config, sender).await?;
+    let db = SqliteDatabase::init(&config.storage.to_sqlite_cfg(), "openvasd", &MIGRATOR).await?;
+    let (sender, feed) = vts::init(db.clone(), &config).await;
+    let scanner = scans::init(db.clone(), &config, sender).await?;
     let image_scanner =
         container_image_scanner::init(notus.clone(), config.container_image_scanner.clone())
             .await?;
-
-    // TODO: temporary explicit drop guard until the larger database access refactor
-    let guard = if config.storage.to_sqlite_cfg().is_inmemory() {
-        Some(DbGuard::new(pool.clone()))
-    } else if config.container_image_scanner.database.is_inmemory() {
-        Some(DbGuard::new(image_scanner.pool.clone()))
-    } else {
-        None
-    };
 
     let tls_cfg = config.tls().context("configuration error")?;
 
@@ -80,7 +73,6 @@ pub async fn init_api(config: Config) -> Result<ApiConfig> {
         image_scanner,
         notus,
         enable_additional_routes: config.endpoints.enable_get_scans,
-        _guard: guard,
     })
 }
 

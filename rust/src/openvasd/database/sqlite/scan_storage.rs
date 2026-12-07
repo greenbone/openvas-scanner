@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use sqlx::SqlitePool;
 
 use scannerlib::{
     models::VTData,
@@ -24,6 +23,8 @@ use scannerlib::{
     },
 };
 
+use crate::database::sqlite::SqliteDatabase;
+
 use super::vts::SqlPluginStorage;
 
 #[derive(Clone)]
@@ -35,9 +36,9 @@ pub struct ScanStorage {
 }
 
 impl ScanStorage {
-    pub fn new(pool: SqlitePool, plugin_feed: PathBuf, signature_check: bool) -> Self {
+    pub fn new(db: Arc<SqliteDatabase>, plugin_feed: PathBuf, signature_check: bool) -> Self {
         Self {
-            vts: SqlPluginStorage::with_plugin_feed(pool, plugin_feed, signature_check),
+            vts: SqlPluginStorage::with_plugin_feed(db, plugin_feed, signature_check),
             memory: Arc::new(InMemoryStorage::new()),
         }
     }
