@@ -39,7 +39,7 @@ struct cred_host
 {
   char *hosts;
   enum host_type type;
-  int index;
+  int cred_index;
 };
 typedef struct cred_host cred_host_t;
 
@@ -54,7 +54,7 @@ struct credential
     snmp_credential_t *snmp_credential;
     krb5_credential_t *krb5_credential;
   };
-  cred_host_t *host_list;
+  GSList *targets;
 };
 typedef struct credential credential_t;
 

@@ -267,8 +267,7 @@ get_esxi_credential_password (credential_t *credential)
 }
 
 static int
-credential_ssh_new (cJSON *service, credential_t **credential, char *target,
-                    enum host_type h_type)
+credential_ssh_new (cJSON *service, credential_t **credential, GSList *target)
 {
   ssh_credential_t *cred = g_malloc0 (sizeof (ssh_credential_t));
   cJSON *item;
@@ -305,14 +304,7 @@ credential_ssh_new (cJSON *service, credential_t **credential, char *target,
       return -1;
     }
 
-  if (target != NULL && target[0] != '\0')
-    {
-      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
-      cred_h->hosts = g_strdup (target);
-      cred_h->type = h_type;
-      (*credential)->host_list = cred_h;
-    }
-
+  (*credential)->targets = target;
   (*credential)->type = SSH;
   (*credential)->ssh_credential = cred;
   ssh_credential_count++;
@@ -321,8 +313,7 @@ credential_ssh_new (cJSON *service, credential_t **credential, char *target,
 }
 
 static int
-credential_smb_new (cJSON *service, credential_t **credential, char *target,
-                    enum host_type h_type)
+credential_smb_new (cJSON *service, credential_t **credential, GSList *target)
 {
   smb_credential_t *cred = g_malloc0 (sizeof (smb_credential_t));
   cJSON *item;
@@ -339,14 +330,7 @@ credential_smb_new (cJSON *service, credential_t **credential, char *target,
       return -1;
     };
 
-  if (target != NULL && target[0] != '\0')
-    {
-      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
-      cred_h->hosts = g_strdup (target);
-      cred_h->type = h_type;
-      (*credential)->host_list = cred_h;
-    }
-
+  (*credential)->targets = target;
   (*credential)->type = SMB;
   (*credential)->smb_credential = cred;
   smb_credential_count++;
@@ -355,8 +339,7 @@ credential_smb_new (cJSON *service, credential_t **credential, char *target,
 }
 
 static int
-credential_esxi_new (cJSON *service, credential_t **credential, char *target,
-                     enum host_type h_type)
+credential_esxi_new (cJSON *service, credential_t **credential, GSList *target)
 {
   esxi_credential_t *cred = g_malloc0 (sizeof (esxi_credential_t));
   cJSON *item;
@@ -373,14 +356,7 @@ credential_esxi_new (cJSON *service, credential_t **credential, char *target,
       return -1;
     }
 
-  if (target != NULL && target[0] != '\0')
-    {
-      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
-      cred_h->hosts = g_strdup (target);
-      cred_h->type = h_type;
-      (*credential)->host_list = cred_h;
-    }
-
+  (*credential)->targets = target;
   (*credential)->type = ESXi;
   (*credential)->esxi_credential = cred;
   esxi_credential_count++;
@@ -389,8 +365,7 @@ credential_esxi_new (cJSON *service, credential_t **credential, char *target,
 }
 
 static int
-credential_snmp_new (cJSON *service, credential_t **credential, char *target,
-                     enum host_type h_type)
+credential_snmp_new (cJSON *service, credential_t **credential, GSList *target)
 {
   snmp_credential_t *cred = g_malloc0 (sizeof (snmp_credential_t));
   cJSON *item;
@@ -413,14 +388,7 @@ credential_snmp_new (cJSON *service, credential_t **credential, char *target,
       return -1;
     }
 
-  if (target != NULL && target[0] != '\0')
-    {
-      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
-      cred_h->hosts = g_strdup (target);
-      cred_h->type = h_type;
-      (*credential)->host_list = cred_h;
-    }
-
+  (*credential)->targets = target;
   (*credential)->type = SNMP;
   (*credential)->snmp_credential = cred;
   snmp_credential_count++;
@@ -428,8 +396,7 @@ credential_snmp_new (cJSON *service, credential_t **credential, char *target,
 }
 
 static int
-credential_krb5_new (cJSON *service, credential_t **credential, char *target,
-                     enum host_type h_type)
+credential_krb5_new (cJSON *service, credential_t **credential, GSList *target)
 {
   krb5_credential_t *cred = g_malloc0 (sizeof (krb5_credential_t));
   cJSON *item;
@@ -448,14 +415,7 @@ credential_krb5_new (cJSON *service, credential_t **credential, char *target,
       return -1;
     }
 
-  if (target != NULL && target[0] != '\0')
-    {
-      cred_host_t *cred_h = g_malloc0 (sizeof (cred_host_t));
-      cred_h->hosts = g_strdup (target);
-      cred_h->type = h_type;
-      (*credential)->host_list = cred_h;
-    }
-
+  (*credential)->targets = target;
   (*credential)->type = KRB5;
   (*credential)->krb5_credential = cred;
   krb5_credential_count++;
@@ -504,15 +464,15 @@ get_esxi_credential_count (void)
 }
 
 static int
-credential_new (cJSON *service_obj, char *service, char *host_value,
-                enum host_type h_type, struct scan_globals **globals)
+credential_new (cJSON *service_obj, char *service, GSList *cred_targets,
+                struct scan_globals **globals)
 {
   credential_t *credential = g_malloc0 (sizeof (credential_t));
 
   int ret = 0;
   if (!g_strcmp0 (service, "ssh"))
     {
-      ret = credential_ssh_new (service_obj, &credential, host_value, h_type);
+      ret = credential_ssh_new (service_obj, &credential, cred_targets);
       if (ret == 0 && credential->ssh_credential->private_key != NULL
           && credential->ssh_credential->private_key[0] != '\0')
         {
@@ -533,19 +493,19 @@ credential_new (cJSON *service_obj, char *service, char *host_value,
     }
   else if (!g_strcmp0 (service, "smb"))
     {
-      ret = credential_smb_new (service_obj, &credential, host_value, h_type);
+      ret = credential_smb_new (service_obj, &credential, cred_targets);
     }
   else if (!g_strcmp0 (service, "esxi"))
     {
-      ret = credential_esxi_new (service_obj, &credential, host_value, h_type);
+      ret = credential_esxi_new (service_obj, &credential, cred_targets);
     }
   else if (!g_strcmp0 (service, "snmp"))
     {
-      ret = credential_snmp_new (service_obj, &credential, host_value, h_type);
+      ret = credential_snmp_new (service_obj, &credential, cred_targets);
     }
   else if (!g_strcmp0 (service, "krb5"))
     {
-      ret = credential_krb5_new (service_obj, &credential, host_value, h_type);
+      ret = credential_krb5_new (service_obj, &credential, cred_targets);
     }
   else
     {
@@ -566,6 +526,16 @@ credential_new (cJSON *service_obj, char *service, char *host_value,
     return 1;
 
   return ret;
+}
+
+static void
+cred_host_free (cred_host_t *cred_host)
+{
+  if (cred_host == NULL)
+    return;
+
+  g_free (cred_host->hosts);
+  g_free (cred_host);
 }
 
 /** @brief Parse a string in json format and stored the credentials
@@ -602,7 +572,7 @@ process_credentials_json (const char *json_credentials,
       {
         char *service = gvm_json_obj_str (service_obj, "service");
         cJSON *target = NULL;
-        ret = 0;
+        GSList *hosts = NULL;
 
         target = cJSON_GetObjectItem (service_obj, "hosts");
         if (target && cJSON_IsArray (target))
@@ -612,6 +582,7 @@ process_credentials_json (const char *json_credentials,
                 cJSON *host_item = cJSON_GetArrayItem (target, i);
                 char *host_value = g_strdup (cJSON_GetStringValue (host_item));
                 char *stripped = g_strstrip (host_value);
+
                 if (stripped == NULL || stripped[0] == '\0')
                   {
                     g_free (host_value);
@@ -627,9 +598,9 @@ process_credentials_json (const char *json_credentials,
                     GSList *resolved_ips = gvm_resolve_list (stripped);
                     if (resolved_ips == NULL)
                       {
-                        g_warning ("%s: Not possible to resolve a host name. "
-                                   "This credential will be skipped",
-                                   __func__);
+                        g_warning (
+                          "%s: Not possible to resolve the host name %s",
+                          __func__, stripped);
                         total_err++;
                         g_free (host_value);
                         continue;
@@ -637,38 +608,37 @@ process_credentials_json (const char *json_credentials,
                     for (GSList *ips_aux = resolved_ips; ips_aux != NULL;
                          ips_aux = g_slist_next (ips_aux))
                       {
-                        char *ip = addr6_as_str (ips_aux->data);
-                        ret = credential_new (service_obj, service, ip,
-                                              gvm_get_host_type (ip), globals);
-                        g_free (ip);
-                        total_err += ret;
+                        cred_host_t *ip = g_malloc0 (sizeof (cred_host_t));
+                        ip->hosts = addr6_as_str (ips_aux->data);
+                        ip->type = gvm_get_host_type (ip->hosts);
+                        hosts = g_slist_append (hosts, ip);
                       }
-                    g_slist_free (resolved_ips);
+                    g_slist_free_full (resolved_ips, g_free);
                   }
-                /* for any other type, we store the range, the ip, the CIDR ()
-                 * and the corresponding type*/
+                /* for any other type, we store the range, the ip, the CIDR
+                 * and the corresponding type */
                 else if (host_type < HOST_TYPE_MAX && host_type > 0)
                   {
-                    ret = credential_new (service_obj, service, stripped,
-                                          host_type, globals);
-                    total_err += ret;
+                    cred_host_t *ip = g_malloc0 (sizeof (cred_host_t));
+                    ip->hosts = g_strdup (stripped);
+                    ip->type = gvm_get_host_type (stripped);
+                    hosts = g_slist_append (hosts, ip);
                   }
-                else if (host_type == -1)
+                else
                   {
                     g_warning ("%s: invalid credential host", __func__);
                     total_err++;
                   }
-                else
-                  {
-                    // Credentials without hosts are skipped. A default one
-                    // for each service can be sent by openvasd as script
-                    // preferneces for backward compatibility.
-                    g_warning (
-                      "%s: empty host value. This credential will be skipped",
-                      __func__);
-                    total_err += ret;
-                  }
                 g_free (host_value);
+              }
+            if (hosts != NULL)
+              {
+                ret = credential_new (service_obj, service, hosts, globals);
+                if (ret != 0)
+                  {
+                    g_slist_free_full (hosts, (GDestroyNotify) cred_host_free);
+                    total_err++;
+                  }
               }
           }
       }
@@ -732,10 +702,9 @@ free_credential (gpointer data)
       g_free (credential->snmp_credential);
     }
 
-  if (credential->host_list)
+  if (credential->targets)
     {
-      g_free (credential->host_list->hosts);
-      g_free (credential->host_list);
+      g_slist_free_full (credential->targets, (GDestroyNotify) cred_host_free);
     }
 
   g_free (credential);
@@ -859,83 +828,140 @@ store_ssh_credential (credential_t *credential)
 }
 
 static int
-ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre_select_cred)
+ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre_select_cred,
+          char **pre_selected_host, int *pre_selected_type)
 {
   cred_host_t *cred_h;
-  int cidr_match = 0;
-  int range_match = 0;
-  int pre_is_cidr = 0;
-  int pre_is_range = 0;
-  int new_is_cidr = 0;
-  int new_is_range = 0;
+  cred_host_t *pre_selected_aux = NULL;
+  int ret = 0;
 
   // Already selected an IP address matching credential.
   // Nothing to do with the new credential.
   if (pre_select_cred
       && (pre_select_cred->type == HOST_TYPE_IPV4
           || pre_select_cred->type == HOST_TYPE_IPV6))
-    return 0;
+    return ret;
 
   // missing data for checking
-  if (!cred || !cred->host_list || !cred->host_list->hosts || !ip_str)
-    return 0;
-  cred_h = cred->host_list;
+  if (!cred || !cred->targets || !ip_str)
+    return ret;
 
-  // Direct ip match . Above we checked that preselected
-  // does not stores an IP direct match, so we store this.
-  if (ip_equal (cred_h->hosts, ip_str))
-    return 1;
-
-  if (pre_select_cred != NULL)
+  if (pre_select_cred && pre_select_cred->hosts
+      && pre_select_cred->hosts[0] != '\0')
     {
-      pre_is_cidr = pre_select_cred->type == HOST_TYPE_CIDR6_BLOCK
-                    || pre_select_cred->type == HOST_TYPE_CIDR_BLOCK;
-      pre_is_range = pre_select_cred->type == HOST_TYPE_RANGE6_LONG
-                     || pre_select_cred->type == HOST_TYPE_RANGE_LONG
-                     || pre_select_cred->type == HOST_TYPE_RANGE_SHORT
-                     || pre_select_cred->type == HOST_TYPE_RANGE6_SHORT;
+      pre_selected_aux = g_malloc0 (sizeof (cred_host_t));
+      pre_selected_aux->hosts = g_strdup (pre_select_cred->hosts);
+      pre_selected_aux->type = pre_select_cred->type;
+    }
+  for (GSList *t_aux = cred->targets; t_aux != NULL;
+       t_aux = g_slist_next (t_aux))
+    {
+      int cidr_match = 0;
+      int range_match = 0;
+      int pre_is_cidr = 0;
+      int pre_is_range = 0;
+      int new_is_cidr = 0;
+      int new_is_range = 0;
+
+      if (t_aux->data == NULL)
+        continue;
+
+      cred_h = (cred_host_t *) t_aux->data;
+
+      if (cred_h->hosts == NULL)
+        continue;
+
+      // Direct ip match . Above we checked that preselected
+      // does not stores an IP direct match, so we store this.
+      if (ip_equal (cred_h->hosts, ip_str))
+        {
+          g_free (*pre_selected_host);
+          cred_host_free (pre_selected_aux);
+          *pre_selected_host = g_strdup (cred_h->hosts);
+          *pre_selected_type = cred_h->type;
+          ret = 1;
+          return ret;
+        }
+      if (pre_selected_aux != NULL)
+        {
+          pre_is_cidr = pre_selected_aux->type == HOST_TYPE_CIDR6_BLOCK
+                        || pre_selected_aux->type == HOST_TYPE_CIDR_BLOCK;
+          pre_is_range = pre_selected_aux->type == HOST_TYPE_RANGE6_LONG
+                         || pre_selected_aux->type == HOST_TYPE_RANGE_LONG
+                         || pre_selected_aux->type == HOST_TYPE_RANGE_SHORT
+                         || pre_selected_aux->type == HOST_TYPE_RANGE6_SHORT;
+        }
+
+      new_is_cidr = cred_h->type == HOST_TYPE_CIDR6_BLOCK
+                    || cred_h->type == HOST_TYPE_CIDR_BLOCK;
+      new_is_range = cred_h->type == HOST_TYPE_RANGE6_LONG
+                     || cred_h->type == HOST_TYPE_RANGE_LONG
+                     || cred_h->type == HOST_TYPE_RANGE_SHORT
+                     || cred_h->type == HOST_TYPE_RANGE6_SHORT;
+
+      // check if it is a cidr and if the ip is present
+      if (new_is_cidr && ip_in_cidr (ip_str, cred_h->hosts))
+        cidr_match = 1;
+      else if (new_is_range && ip_in_range (ip_str, cred_h->hosts))
+        range_match = 1;
+
+      // First match for this host against CIDR or range
+      if (pre_selected_aux == NULL && (cidr_match || range_match))
+        {
+          g_free (*pre_selected_host);
+          *pre_selected_host = g_strdup (cred_h->hosts);
+          *pre_selected_type = cred_h->type;
+          cred_host_free (pre_selected_aux);
+          pre_selected_aux = g_malloc0 (sizeof (cred_host_t));
+          pre_selected_aux->hosts = g_strdup (cred_h->hosts);
+          pre_selected_aux->type = cred_h->type;
+          ret = 1;
+          continue;
+        }
+
+      // Check if the new credential host matches better than the one stored in
+      // preselected.
+      int some_match_flag = 0;
+      if (cidr_match && pre_is_cidr // new cidr is better than pre cidr
+          && compare_cidrs (pre_selected_aux->hosts, cred_h->hosts) == 1)
+        some_match_flag = 1;
+      else if (cidr_match && pre_is_range // new cidr is better than pre range
+               && compare_range_and_cidr (pre_selected_aux->hosts,
+                                          cred_h->hosts)
+                    == 1)
+        some_match_flag = 1;
+      else if (range_match
+               && pre_is_cidr // new range is better than the pre cidr
+               && compare_range_and_cidr (cred_h->hosts,
+                                          pre_selected_aux->hosts)
+                    == 0)
+        some_match_flag = 1;
+      else if (range_match
+               && pre_is_range // new range is better than the pre range
+               && compare_ranges (pre_selected_aux->hosts, cred_h->hosts) == 1)
+        some_match_flag = 1;
+
+      if (some_match_flag == 1)
+        {
+          g_free (*pre_selected_host);
+          *pre_selected_host = g_strdup (cred_h->hosts);
+          *pre_selected_type = cred_h->type;
+          cred_host_free (pre_selected_aux);
+          pre_selected_aux = g_malloc0 (sizeof (cred_host_t));
+          pre_selected_aux->hosts = g_strdup (cred_h->hosts);
+          pre_selected_aux->type = cred_h->type;
+          ret = 1;
+          continue;
+        }
     }
 
-  new_is_cidr = cred_h->type == HOST_TYPE_CIDR6_BLOCK
-                || cred_h->type == HOST_TYPE_CIDR_BLOCK;
-  new_is_range = cred_h->type == HOST_TYPE_RANGE6_LONG
-                 || cred_h->type == HOST_TYPE_RANGE_LONG
-                 || cred_h->type == HOST_TYPE_RANGE_SHORT
-                 || cred_h->type == HOST_TYPE_RANGE6_SHORT;
-
-  // check if it is a cidr and if the ip is present
-  if (new_is_cidr && ip_in_cidr (ip_str, cred_h->hosts))
-    cidr_match = 1;
-  else if (new_is_range && ip_in_range (ip_str, cred_h->hosts))
-    range_match = 1;
-
-  // First match for this host against CIDR or range
-  if (pre_select_cred == NULL && (cidr_match || range_match))
-    return 1;
-
-  // Check if the new credential host matches better than the one stored in
-  // preselected.
-  if (cidr_match && pre_is_cidr // new cidr is better than pre cidr
-      && compare_cidrs (pre_select_cred->hosts, cred_h->hosts) == 1)
-    return 1;
-  else if (cidr_match && pre_is_range // new cidr is better than pre range
-           && compare_range_and_cidr (pre_select_cred->hosts, cred_h->hosts)
-                == 1)
-    return 1;
-  else if (range_match && pre_is_cidr // new range is better than the pre cidr
-           && compare_range_and_cidr (cred_h->hosts, pre_select_cred->hosts)
-                == 0)
-    return 1;
-  else if (range_match && pre_is_range // new range is better than the pre range
-           && compare_ranges (pre_select_cred->hosts, cred_h->hosts) == 1)
-    return 1;
-
-  return 0;
+  cred_host_free (pre_selected_aux);
+  return ret;
 }
 
 struct credential_check_data
 {
-  const char *host;
+  const char *ip_str;
   credential_type_t type;
   uint32_t index;
   cred_host_t *pre_selected_ssh_cred;
@@ -944,16 +970,6 @@ struct credential_check_data
   cred_host_t *pre_selected_snmp_cred;
   cred_host_t *pre_selected_esxi_cred;
 };
-
-static void
-cred_host_free (cred_host_t *cred_host)
-{
-  if (cred_host == NULL)
-    return;
-
-  g_free (cred_host->hosts);
-  g_free (cred_host);
-}
 
 static void
 credential_check_data_free (struct credential_check_data *data)
@@ -978,6 +994,8 @@ set_host_credential (gpointer credential, gpointer user_data)
   struct credential_check_data *data = user_data;
   credential_t *cred = credential;
   cred_host_t **slot = NULL;
+  char *preselected_host = NULL;
+  int preselected_type = 0;
 
   if (cred->type != data->type)
     {
@@ -1006,13 +1024,15 @@ set_host_credential (gpointer credential, gpointer user_data)
       break;
     }
 
-  if (slot && ip_match (cred, data->host, *slot))
+  if (slot
+      && ip_match (cred, data->ip_str, *slot, &preselected_host,
+                   &preselected_type))
     {
       cred_host_free (*slot);
       *slot = g_malloc0 (sizeof (cred_host_t));
-      (*slot)->hosts = g_strdup (cred->host_list->hosts);
-      (*slot)->type = cred->host_list->type;
-      (*slot)->index = data->index;
+      (*slot)->hosts = preselected_host;
+      (*slot)->type = preselected_type;
+      (*slot)->cred_index = data->index;
     }
   data->index++;
 }
@@ -1026,7 +1046,7 @@ set_host_credentials (GSList *credentials, const char *host,
 
   struct credential_check_data *user_data =
     g_malloc0 (sizeof (struct credential_check_data));
-  user_data->host = host;
+  user_data->ip_str = host;
   user_data->type = type;
   user_data->index = 0;
 
@@ -1054,7 +1074,7 @@ set_host_credentials (GSList *credentials, const char *host,
         continue;
 
       credential_t *final_cred =
-        g_slist_nth_data (credentials, preselected[i].selected->index);
+        g_slist_nth_data (credentials, preselected[i].selected->cred_index);
       if (final_cred)
         preselected[i].store (final_cred);
     }
