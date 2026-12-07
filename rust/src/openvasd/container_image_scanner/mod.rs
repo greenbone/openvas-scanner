@@ -20,9 +20,11 @@ use std::sync::Arc;
 use crate::{api::states::ScannerBridge, database::sqlite::SqliteDatabase};
 use scannerlib::notus::Notus;
 use scheduling::Scheduler;
+pub(crate) use scheduling::{DiscoveredImages, ProcessingImage};
 use sqlx::migrate::Migrator;
 
-static MIGRATOR: Migrator = sqlx::migrate!("./src/openvasd/container_image_scanner/migrations");
+pub(crate) static MIGRATOR: Migrator =
+    sqlx::migrate!("./src/openvasd/container_image_scanner/migrations");
 
 pub async fn init(
     products: Arc<tokio::sync::RwLock<Notus>>,
@@ -39,18 +41,15 @@ pub async fn init(
 #[cfg(test)]
 pub mod scans_utils {
     use std::sync::Arc;
-    use tokio::sync::Mutex;
 
     use crate::{
         api::states::ScannerBridge,
         container_image_scanner::{
             Config,
             image::{DockerRegistryV2Mock, RegistryPreference},
-            scheduling::{
-                Scheduler,
-                db::{DataBase, tests::create_pool},
-            },
+            scheduling::Scheduler,
         },
+        database::sqlite::{SqliteDatabase, cis::tests::create_pool},
     };
     use scannerlib::models;
     use scannerlib::notus::products_loader;
@@ -150,12 +149,10 @@ pub mod scans_utils {
         }
 
         pub async fn run_scheduler_rounds(&self, rounds: usize) {
-            let conn = Arc::new(Mutex::new(self.scheduler.pool()));
             for _ in 0..rounds {
                 Scheduler::start_scans(
                     self.scheduler.config(),
-                    self.entry.db.crypter().clone(),
-                    conn.clone(),
+                    self.scheduler.db(),
                     self.scheduler.products(),
                 )
                 .await;
@@ -245,8 +242,8 @@ pub mod scans_utils {
                 ..Default::default()
             }
         }
-        pub fn pool(&self) -> DataBase {
-            self.scheduler.pool()
+        pub fn db(&self) -> Arc<SqliteDatabase> {
+            self.scheduler.db()
         }
 
         #[allow(dead_code)]

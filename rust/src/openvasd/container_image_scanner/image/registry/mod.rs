@@ -2,12 +2,7 @@ pub(crate) mod docker_v2_registry;
 use std::fmt::Display;
 
 use futures::{Stream, StreamExt};
-use sqlx::{Row, sqlite::SqliteRow};
 
-use crate::{
-    crypt::{Crypt, Encrypted},
-    database::dao::DAOError,
-};
 use scannerlib::models;
 
 pub(crate) use super::PackedLayer;
@@ -19,17 +14,8 @@ pub struct Credential {
 }
 
 impl Credential {
-    pub async fn from_sqlrow<C: Crypt>(
-        row: &SqliteRow,
-        crypter: &C,
-    ) -> anyhow::Result<Vec<Credential>> {
-        let auth_data: String = row.get("auth_data");
-        let encrypted = Encrypted::try_from(auth_data)?;
-        let auth_data = crypter
-            .decrypt(encrypted)
-            .await
-            .map_err(|_| DAOError::Corrupt)?;
-        let credentials = serde_json::from_slice::<Vec<models::Credential>>(&auth_data)?
+    pub fn from_models(creds: &[models::Credential]) -> Vec<Credential> {
+        creds
             .iter()
             .filter_map(|x| match &x.credential_type {
                 models::CredentialType::UP {
@@ -43,9 +29,7 @@ impl Credential {
                 }),
                 _ => None,
             })
-            .collect();
-
-        Ok(credentials)
+            .collect()
     }
 }
 
@@ -58,8 +42,10 @@ pub enum RegistryPreference {
 }
 
 impl RegistryPreference {
-    #[cfg(test)]
-    pub fn key(&self) -> &str {
+    /// All preferences that are relevant for the registry.
+    pub const ALL: [RegistryPreference; 2] = [Self::Insecure, Self::AcceptInvalidCerts];
+
+    pub fn key(&self) -> &'static str {
         match self {
             RegistryPreference::Insecure => "registry_allow_insecure",
             RegistryPreference::AcceptInvalidCerts => "accept_invalid_certs",
@@ -194,7 +180,9 @@ impl Display for RegistryError {
 pub mod tests {
     use scannerlib::models;
 
-    use crate::container_image_scanner::{image::Credential, scheduling::db::tests::create_pool};
+    use crate::{
+        container_image_scanner::image::Credential, database::sqlite::cis::tests::create_pool,
+    };
 
     #[tokio::test]
     async fn multiple_credentials_storage() {
@@ -222,8 +210,8 @@ pub mod tests {
             },
         ];
 
-        let bytes = serde_json::to_vec(&credentials).unwrap();
-        let auth_data = db.encrypt(&bytes).await.unwrap().to_string();
+        // `encrypt` serializes the credentials itself
+        let auth_data = db.encrypt(&credentials).await.unwrap();
 
         let id = sqlx::query("INSERT INTO scans(scan_id, client_id, status, auth_data, host_all, host_queued, host_alive, host_dead) VALUES (?, ?, 'running', ?, 3, 0, 2, 1)")
             .bind("scan1")
@@ -234,16 +222,15 @@ pub mod tests {
             .unwrap()
             .last_insert_rowid();
 
-        let row = sqlx::query("SELECT auth_data FROM scans WHERE id = ?")
+        let stored: String = sqlx::query_scalar("SELECT auth_data FROM scans WHERE id = ?")
             .bind(id)
             .fetch_one(&mut *conn)
             .await
             .unwrap();
+        let stored: Vec<models::Credential> = db.decrypt(&stored).await.unwrap();
 
         // conversion from [models::Credential] to [image::Credential]
-        let result = Credential::from_sqlrow(&row, db.crypter().as_ref())
-            .await
-            .unwrap();
+        let result = Credential::from_models(&stored);
         assert_eq!(
             result,
             vec![

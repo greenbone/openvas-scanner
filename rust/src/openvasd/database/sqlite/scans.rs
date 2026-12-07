@@ -4,17 +4,14 @@
 
 use std::{collections::HashMap, ops::DerefMut};
 
-use futures::{StreamExt, stream};
-use scannerlib::models::{self, AliveTestMethods};
-use sqlx::{Row, SqliteConnection, SqlitePool, query, query_scalar, sqlite::SqliteRow};
+use futures::StreamExt;
+use scannerlib::models::{self, AliveTestMethods, Parameter};
+use sqlx::{Row, SqliteConnection, query, query_scalar, sqlite::SqliteRow, types::Json};
 
 use crate::{
-    api::InternalIdentifier,
+    api::{error::ApiError, stream::StreamResult},
     crypt::{self},
-    database::{
-        dao::{DAOError, DAOHandler, DAOPromiseRef, DAOStreamer, Execute, Fetch, StreamFetch},
-        sqlite::insert_values_chunked,
-    },
+    database::{dao::DAOError, sqlite::insert_values_chunked},
 };
 
 pub enum ScanIdentifier {
@@ -80,6 +77,23 @@ fn row_to_models_status(
     }
 }
 
+impl super::SqliteDatabase {
+    /// Streams the ids of all scans owned by `client_id`.
+    ///
+    /// Uses `Executor::fetch` on `&Pool` directly: unlike `Query::fetch` it does not tie the
+    /// stream to the lifetime of the pool reference (the pool is cloned internally), so the
+    /// returned stream is `'static` and can be used as a response body.
+    pub fn get_scans(&self, client_id: String) -> StreamResult<String, ApiError> {
+        let query =
+            query("SELECT scan_id FROM scans WHERE client_id = ? ORDER BY id").bind(client_id);
+        let stream = sqlx::Executor::fetch(self.pool(), query).map(|row| {
+            row.and_then(|row| row.try_get::<String, _>("scan_id"))
+                .map_err(|e| ApiError::Database(e.into()))
+        });
+        Box::pin(stream)
+    }
+}
+
 impl<'a, C> super::Session<'a, C>
 where
     C: DerefMut<Target = SqliteConnection> + Send,
@@ -100,15 +114,16 @@ where
             }
         };
 
-        query.fetch_one(&mut *self.conn).await.map_err(|e| e.into())
+        let oid = query.fetch_one(&mut *self.conn).await?;
+        Ok(oid)
     }
 
     pub async fn oid_to_id(&mut self, oid: i64) -> anyhow::Result<String> {
-        let scan_id = sqlx::query_scalar("SELECT scan_id from scans WHERE id = ?")
+        let id = sqlx::query_scalar("SELECT scan_id from scans WHERE id = ?")
             .bind(oid)
             .fetch_one(&mut *self.conn)
             .await?;
-        Ok(scan_id)
+        Ok(id)
     }
 
     pub(super) async fn insert_generic_scan(
@@ -341,22 +356,27 @@ where
             .fetch_all(&mut *self.conn)
             .await?;
 
-        let oids = query_scalar("SELECT vt FROM vts WHERE id = ?")
-            .bind(scan_oid)
-            .fetch_all(&mut *self.conn)
-            .await?;
-
-        let mut vts = Vec::with_capacity(oids.len());
-        for oid in oids {
-            let parameters = sqlx::query_as(
-                "SELECT param_id, param_value FROM vt_parameters WHERE id = ? AND vt = ?",
-            )
-            .bind(scan_oid)
-            .bind(&oid)
-            .fetch_all(&mut *self.conn)
-            .await?;
-            vts.push(models::VT { oid, parameters });
-        }
+        let vts: Vec<(String, Json<Vec<Parameter>>)> = sqlx::query_as(
+            r#"
+            SELECT v.vt,
+                   json_group_array(
+                       json_object('id', p.param_id, 'value', p.param_value)
+                       ORDER BY p.param_id
+                   ) FILTER (WHERE p.param_id IS NOT NULL) AS parameters
+            FROM vts v
+            LEFT JOIN vt_parameters p ON p.id = v.id AND p.vt = v.vt
+            WHERE v.id = ?
+            GROUP BY v.vt
+            ORDER BY v.vt
+            "#,
+        )
+        .bind(scan_oid)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        let vts = vts
+            .into_iter()
+            .map(|(oid, Json(parameters))| models::VT { oid, parameters })
+            .collect::<Vec<_>>();
 
         // TODO: why not keep it as an integer in the database?
         let alive_methods: Vec<String> =
@@ -531,16 +551,18 @@ where
             .execute(&mut *self.conn)
             .await?;
 
-        if let Some(scanning) = host_info.scanning {
-            for (h, p) in scanning {
-                sqlx::query("INSERT INTO host_scanning (id, host_ip, progress) VALUES (?, ?, ?)")
-                    .bind(id)
-                    .bind(h.clone())
-                    .bind(p)
-                    .execute(&mut *self.conn)
-                    .await?;
-            }
-        };
+        if let Some(scanning) = host_info.scanning.as_ref().filter(|s| !s.is_empty()) {
+            sqlx::query(
+                r#"
+                INSERT INTO host_scanning (id, host_ip, progress)
+                SELECT ?, key, value FROM json_each(?)
+                "#,
+            )
+            .bind(id)
+            .bind(serde_json::to_string(scanning)?)
+            .execute(&mut *self.conn)
+            .await?;
+        }
 
         Ok(())
     }
@@ -566,78 +588,5 @@ impl From<serde_json::Error> for DAOError {
     fn from(value: serde_json::Error) -> Self {
         tracing::warn!(%value, "Invalid json stored.");
         Self::Corrupt
-    }
-}
-
-impl<'o, T> Fetch<Option<InternalIdentifier>> for T
-where
-    T: DAOHandler<&'o SqlitePool, (&'o str, &'o str)> + Sync,
-{
-    fn fetch<'a, 'b>(&'a self) -> DAOPromiseRef<'b, Option<InternalIdentifier>>
-    where
-        'a: 'b,
-    {
-        Box::pin(async move {
-            let (client_id, scan) = self.input();
-            let x = query("SELECT id FROM scans WHERE client_id = ? AND scan_id = ?")
-                .bind(client_id)
-                .bind(scan)
-                .fetch_optional(self.db())
-                .await?;
-            Ok(x.map(|r| r.get::<i64, _>("id")).map(|x| x.to_string()))
-        })
-    }
-}
-
-impl<'o, T> StreamFetch<String> for T
-where
-    T: DAOHandler<&'o SqlitePool, String> + Sync,
-{
-    fn stream_fetch(self) -> DAOStreamer<String> {
-        let (db, client_id) = self.inner();
-        let pool = db.clone();
-        // The code below is a temporary fix for a problem we encountered where a response being
-        // read slowly if sqlite was configured to only a single connection at a time would lead to
-        // a deadlock.
-        // The implementation is not great, since it fetches all entries from the DB and
-        // then streams them from memory instead of streaming them from the DB, but it prevents the
-        // bug, which occurred due to the async task owning the DB connection.
-        // TODO: Fix this implementation by removing all these traits and properly implementing the DB access.
-        let result = stream::once(async move {
-            match query_scalar::<_, String>(
-                r#"
-                SELECT scan_id FROM scans WHERE client_id = ?
-            "#,
-            )
-            .bind(client_id)
-            .fetch_all(&pool)
-            .await
-            {
-                Ok(scan_ids) => scan_ids.into_iter().map(Ok).collect(),
-                Err(error) => vec![Err(DAOError::from(error))],
-            }
-        })
-        .flat_map(stream::iter);
-        Box::pin(result)
-    }
-}
-
-impl<'o, T> Execute<()> for T
-where
-    T: DAOHandler<&'o SqlitePool, String> + Sync,
-{
-    fn exec<'a, 'b>(&'a self) -> DAOPromiseRef<'b, ()>
-    where
-        'a: 'b,
-    {
-        const DELETE_SQL: &str = "DELETE FROM scans WHERE id = ?";
-        Box::pin(async move {
-            query(DELETE_SQL)
-                .bind(self.input())
-                .execute(self.db())
-                .await
-                .map(|_| ())
-                .map_err(DAOError::from)
-        })
     }
 }

@@ -64,14 +64,14 @@ impl SqlPluginStorage {
 impl PluginFetcher for SqlPluginStorage {
     fn get_oids(&self) -> StreamResult<String, WorkerError> {
         let result = query("SELECT oid FROM plugins where oid NOT LIKE '%inc' ORDER BY oid")
-            .fetch(&*self.db.pool())
+            .fetch(self.db.pool())
             .map(|row| row.map(|e| e.get("oid")).map_err(WorkerError::Cache));
         Box::pin(result)
     }
 
     fn get_vts(&self) -> StreamResult<scannerlib::models::VTData, WorkerError> {
         let result = query("SELECT feed_type, json_blob FROM plugins WHERE oid NOT LIKE '%inc'")
-            .fetch(&*self.db.pool())
+            .fetch(self.db.pool())
             .map(|row| {
                 let r = row
                     .map(|x| match x.get("feed_type") {
@@ -98,7 +98,7 @@ impl PluginStorer for SqlPluginStorage {
     async fn prepare_feed(&self, hash: &FeedHash) -> Result<(), WorkerError> {
         let pending = crate::vts::pending_hash(hash);
         // TODO: these should be part of Session
-        let mut tx = self.db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let mut tx = self.db.pool().begin_with("BEGIN IMMEDIATE").await?;
         query(
             "INSERT INTO feed (hash, path, type) VALUES (?, ?, ?)
          ON CONFLICT(type) DO UPDATE SET hash = excluded.hash, path = excluded.path",
@@ -120,7 +120,7 @@ impl PluginStorer for SqlPluginStorage {
     where
         T: Plugin + Send + Sync + 'static,
     {
-        // Prepare everything first, so the write lock is only held for the INSERTs
+        // Prepare everything first, so the write lock is only held for the INSERT
         let rows = plugins
             .iter()
             .map(|p| {
@@ -163,7 +163,7 @@ impl PluginStorer for SqlPluginStorage {
         .bind(&hash.hash)
         .bind(path)
         .bind(hash.typus.as_ref())
-        .execute(&*self.db.pool())
+        .execute(self.db.pool())
         .await?;
         Ok(())
     }
@@ -179,7 +179,7 @@ impl SqlPluginStorage {
         let row =
             query("SELECT mtime FROM plugins WHERE json_extract(json_blob, '$.filename') = ?")
                 .bind(filename)
-                .fetch_optional(&*self.db.pool())
+                .fetch_optional(self.db.pool())
                 .await
                 .map_err(|e| MtimeCheckError::Io(filename.to_string(), e.to_string()))?;
 
@@ -224,7 +224,7 @@ impl Retriever<Oid> for SqlPluginStorage {
     async fn retrieve(&self, key: &Oid) -> Result<Option<Self::Item>, StorageError> {
         let row = query("SELECT feed_type, json_blob FROM plugins WHERE oid = ?")
             .bind(&key.0)
-            .fetch_optional(&*self.db.pool())
+            .fetch_optional(self.db.pool())
             .await
             .map_err(|e| StorageError::Dirty(e.to_string()))?;
         row.as_ref()
@@ -242,7 +242,7 @@ impl Retriever<FileName> for SqlPluginStorage {
             "SELECT feed_type, json_blob FROM plugins WHERE json_extract(json_blob, '$.filename') = ?",
         )
         .bind(&key.0)
-        .fetch_optional(&*self.db.pool())
+        .fetch_optional(self.db.pool())
         .await
         .map_err(|e| StorageError::Dirty(e.to_string()))?;
         row.as_ref()
@@ -256,7 +256,7 @@ impl orchestrator::Worker for FeedSynchronizer {
     async fn cached_hashes(&self) -> Result<Option<FeedHashes>, orchestrator::WorkerError> {
         let mut fetched =
             query("SELECT hash FROM feed WHERE type = 'nasl' OR type = 'advisories' ORDER BY type")
-                .fetch(&*self.db.pool());
+                .fetch(self.db.pool());
         let transform = |x: Option<Result<SqliteRow, sqlx::error::Error>>| {
             if let Some(Ok(x)) = x {
                 Some(x.get::<String, _>("hash"))

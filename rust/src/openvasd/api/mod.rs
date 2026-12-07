@@ -37,7 +37,6 @@ pub mod routes;
 
 /// The current API version.
 pub const API_VERSION: &str = "1";
-pub type InternalIdentifier = String;
 
 /// Main API configuration.
 pub struct ApiConfig {
@@ -131,9 +130,8 @@ pub async fn run(cfg: &ApiConfig) -> anyhow::Result<i32> {
     };
 
     // Gracefully shutdown the database pools
-    // TODO: shutdown
-    // cfg.scanner.pool.close().await;
-    // cfg.image_scanner.pool.close().await;
+    cfg.scanner.db.pool().close().await;
+    cfg.image_scanner.db.pool().close().await;
 
     // A non-error termination of axum_serve::serve can only be triggered by a signal
     signal_rx

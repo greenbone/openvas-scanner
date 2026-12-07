@@ -11,10 +11,12 @@ pub type StreamResult<T, E> = Pin<Box<dyn Stream<Item = Result<T, E>> + Send>>;
 
 const JSON_CHUNK_SIZE: usize = 16 * 1024;
 
-// TODO: The current storage layer reports any failure with the initial setup
-// through an error in the first item. This adapter exists to preserve that
-// behavior for now. It also skips any future serialization errors by simply
-// dropping the results. This should be fixed, for obvious reasons.
+// Turns a stream of results into a streamed JSON array response.
+//
+// The first item is awaited before the response is created: database streams are lazy, so
+// acquiring a pool connection and starting the query only happen on the first poll and their
+// errors arrive as the first item. Returning those as `Err` keeps them an error response
+// instead of a 200 with an empty array.
 pub async fn into_json_stream<T>(
     mut inner: StreamResult<T, ApiError>,
 ) -> Result<StreamBodyAs<'static>, ApiError>

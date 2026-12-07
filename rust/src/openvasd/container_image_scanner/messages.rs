@@ -4,12 +4,8 @@ use chrono::TimeDelta;
 use scannerlib::models;
 
 use crate::{
-    container_image_scanner::{
-        detection::OperatingSystem,
-        image::Image,
-        scheduling::db::{DBResults, DataBase},
-    },
-    database::dao::RetryExec,
+    container_image_scanner::{detection::OperatingSystem, image::Image},
+    database::sqlite::SqliteDatabase,
 };
 
 #[derive(Debug, Clone)]
@@ -165,8 +161,8 @@ where
         )
     }
 
-    pub async fn store(self, pool: &DataBase, scan_id: &str) {
-        store(pool, scan_id, &[self]).await
+    pub async fn store(self, db: &SqliteDatabase, scan_id: &str) {
+        store(db, scan_id, &[self]).await
     }
 }
 
@@ -189,13 +185,32 @@ where
     }
 }
 
-pub async fn store<'a, T>(pool: &DataBase, id: &str, results: &'a [T])
+/// Stores scans results.
+///
+/// Errors are only logged, as losing results must not abort the scan.
+pub async fn store<'a, T>(db: &SqliteDatabase, id: &str, results: &'a [T])
 where
     T: 'a + Into<models::Result> + Clone + Sync,
 {
-    if let Err(error) = DBResults::new(pool, (id, results)).retry_exec().await {
+    if results.is_empty() {
+        return;
+    }
+    if let Err(error) = try_store(db, id, results).await {
         tracing::warn!(%error, id, amount_of_results=results.len(), "Scan results lost.");
     }
+}
+
+async fn try_store<T>(db: &SqliteDatabase, id: &str, results: &[T]) -> anyhow::Result<()>
+where
+    T: Into<models::Result> + Clone + Sync,
+{
+    let oid: i64 = id.parse()?;
+    let results = results.iter().cloned().map(Into::into).collect();
+    // insert_results derives the next result id from the stored ones. Images of the same scan
+    // are scanned in parallel, so this must run in an immediate (write) transaction.
+    let mut tx = db.tx().await?;
+    tx.insert_results(oid, results).await?;
+    tx.commit().await
 }
 
 #[cfg(test)]

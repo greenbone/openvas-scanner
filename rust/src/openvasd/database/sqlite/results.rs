@@ -2,17 +2,62 @@ use std::ops::DerefMut;
 
 use futures::StreamExt;
 use scannerlib::models;
-use sqlx::{Acquire, Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
+use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
 
-use crate::database::{
-    dao::{DAOError, DAOPromiseRef, DAOStreamer, Execute, Fetch, StreamFetch},
-    sqlite::insert_values_chunked,
+use crate::{
+    api::{error::ApiError, stream::StreamResult},
+    database::sqlite::insert_values_chunked,
 };
+
+macro_rules! select_results {
+    ($clause:literal) => {
+        concat!(
+            "SELECT id, type, ip_address, hostname, oid, port, protocol, message, ",
+            "detail_name, detail_value, source_type, source_name, source_description ",
+            "FROM results ",
+            $clause
+        )
+    };
+}
+
+impl super::SqliteDatabase {
+    pub fn get_results(
+        &self,
+        oid: i64,
+        from: Option<usize>,
+        to: Option<usize>,
+    ) -> StreamResult<models::Result, ApiError> {
+        let query = sqlx::query(select_results!(
+            "WHERE scan_id = ?1 AND (?2 IS NULL OR id >= ?2) AND (?3 IS NULL OR id <= ?3) ORDER BY id"
+        ))
+        .bind(oid)
+        .bind(from.map(|x| x as i64))
+        .bind(to.map(|x| x as i64));
+        let stream = sqlx::Executor::fetch(self.pool(), query).map(|row| {
+            row.map(row_to_result)
+                .map_err(|e| ApiError::Database(e.into()))
+        });
+        Box::pin(stream)
+    }
+}
 
 impl<'a, C> super::Session<'a, C>
 where
     C: DerefMut<Target = SqliteConnection> + Send,
 {
+    pub async fn get_result(
+        &mut self,
+        oid: i64,
+        result_id: usize,
+    ) -> anyhow::Result<models::Result> {
+        let row = sqlx::query(select_results!("WHERE scan_id = ? AND id = ?"))
+            .bind(oid)
+            .bind(result_id as i64)
+            .fetch_one(&mut *self.conn)
+            .await?;
+        Ok(row_to_result(row))
+    }
+
     pub async fn insert_results(
         &mut self,
         oid: i64,
@@ -128,192 +173,4 @@ fn row_to_result(row: SqliteRow) -> models::Result {
         message: row.try_get::<Option<String>, _>("message").unwrap_or(None),
         detail,
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct DBResults<'o, T> {
-    input: T,
-    pool: &'o SqlitePool,
-}
-
-impl<'o, T> DBResults<'o, T> {
-    pub fn new(pool: &'o SqlitePool, input: T) -> DBResults<'o, T> {
-        DBResults { input, pool }
-    }
-}
-
-impl<'o> StreamFetch<models::Result> for DBResults<'o, (String, Option<usize>, Option<usize>)> {
-    fn stream_fetch(self) -> DAOStreamer<models::Result> {
-        let (id, from, to) = self.input;
-        const SQL_BASE: &str = r#"
-    SELECT id, type, ip_address, hostname, oid, port, protocol, message,
-        detail_name, detail_value, source_type, source_name, source_description
-    FROM results
-    WHERE scan_id = ?
-"#;
-
-        const SQL_BASE_AND_GTE: &str = r#"
-    SELECT id, type, ip_address, hostname, oid, port, protocol, message,
-        detail_name, detail_value, source_type, source_name, source_description
-    FROM results
-    WHERE scan_id = ? AND id >= ?
-"#;
-
-        const SQL_BASE_AND_LTE: &str = r#"
-    SELECT id, type, ip_address, hostname, oid, port, protocol, message,
-        detail_name, detail_value, source_type, source_name, source_description
-    FROM results
-    WHERE scan_id = ? AND id <= ?
-"#;
-
-        const SQL_BASE_AND_GTE_LTE: &str = r#"
-    SELECT id, type, ip_address, hostname, oid, port, protocol, message,
-        detail_name, detail_value, source_type, source_name, source_description
-    FROM results
-    WHERE scan_id = ? AND id >= ? AND id <= ?
-"#;
-
-        let sql: &'static str = match (from, to) {
-            (None, None) => SQL_BASE,
-            (Some(_), None) => SQL_BASE_AND_GTE,
-            (None, Some(_)) => SQL_BASE_AND_LTE,
-            (Some(_), Some(_)) => SQL_BASE_AND_GTE_LTE,
-        };
-        let mut query = sqlx::query(sql).bind(id);
-
-        if let Some(from_id) = from {
-            query = query.bind(from_id as i64);
-        }
-        if let Some(to_id) = to {
-            query = query.bind(to_id as i64);
-        }
-
-        let result = query
-            .fetch(self.pool)
-            .map(|x| x.map(row_to_result).map_err(DAOError::from));
-        Box::pin(result)
-    }
-}
-
-impl<'o> Fetch<models::Result> for DBResults<'o, (String, usize)> {
-    fn fetch<'a, 'b>(&'a self) -> DAOPromiseRef<'b, models::Result>
-    where
-        'a: 'b,
-    {
-        {
-            const SQL: &str = r#"
-    SELECT id, type, ip_address, hostname, oid, port, protocol, message,
-        detail_name, detail_value, source_type, source_name, source_description
-    FROM results
-    WHERE scan_id = ? AND id = ?
-"#;
-
-            Box::pin(async move {
-                let (id, result_id) = &self.input;
-                sqlx::query(SQL)
-                    .bind(id)
-                    .bind(*result_id as i64)
-                    .fetch_one(self.pool)
-                    .await
-                    .map(row_to_result)
-                    .map_err(DAOError::from)
-            })
-        }
-    }
-}
-
-// TODO: still used by the cis
-impl<'o, T> Execute<()> for DBResults<'o, (&'o str, &'o [T])>
-where
-    T: 'o + Sync + Into<models::Result> + Clone,
-{
-    fn exec<'a, 'b>(&'a self) -> DAOPromiseRef<'b, ()>
-    where
-        'a: 'b,
-    {
-        Box::pin(async move {
-            let (id, results) = &self.input;
-            try_store(self.pool, id, results)
-                .await
-                .map_err(DAOError::from)
-        })
-    }
-}
-
-async fn try_store<'a, T>(pool: &SqlitePool, id: &str, results: &'a [T]) -> Result<(), sqlx::Error>
-where
-    T: 'a + Into<models::Result> + Clone,
-{
-    if results.is_empty() {
-        return Ok(());
-    }
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let base_id = match sqlx::query(
-        r#"
-                SELECT COUNT(*) AS result_count
-                FROM results
-                WHERE scan_id = ? "#,
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await
-    {
-        Ok(x) => x.get::<i64, _>("result_count"),
-        Err(sqlx::Error::RowNotFound) => 0,
-        Err(e) => {
-            return Err(e);
-        }
-    };
-    tracing::trace!(id, base_id, "Results.");
-    let results = results
-        .iter()
-        .enumerate()
-        .map(|(idx, result)| (base_id + idx as i64, result.to_owned().into()))
-        .collect::<Vec<(i64, models::Result)>>();
-
-    insert_values_chunked(
-        &mut *tx,
-        r#"
-            INSERT INTO results (
-                scan_id,
-                id,
-                type,
-                ip_address,
-                hostname,
-                oid,
-                port,
-                protocol,
-                message,
-                detail_name,
-                detail_value,
-                source_type,
-                source_name,
-                source_description
-            )
-            "#,
-        |mut b, (result_id, result)| {
-            let detail = result.detail.clone().unwrap_or_default();
-            b.push_bind(id)
-                .push_bind(*result_id)
-                .push_bind(result.r_type.to_string())
-                .push_bind(result.ip_address.clone().unwrap_or_default())
-                .push_bind(result.hostname.clone().unwrap_or_default())
-                .push_bind(result.oid.clone().unwrap_or_default())
-                .push_bind(result.port.unwrap_or_default())
-                .push_bind(result.protocol.map(|x| x.to_string()).unwrap_or_default())
-                .push_bind(result.message.clone().unwrap_or_default())
-                .push_bind(detail.name)
-                .push_bind(detail.value)
-                .push_bind(detail.source.s_type)
-                .push_bind(detail.source.name)
-                .push_bind(detail.source.description);
-        },
-        &results,
-        14,
-    )
-    .await?;
-
-    tx.commit().await?;
-
-    Ok(())
 }

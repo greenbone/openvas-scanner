@@ -14,10 +14,9 @@ use crate::{
         },
         messages::{self, CustomerMessage, DetailPair},
         notus,
-        scheduling::db::{DataBase, images::DBImages},
         timings::{Timed, Timing, TimingType},
     },
-    database::dao::Fetch,
+    database::sqlite::SqliteDatabase,
 };
 use scannerlib::{
     models,
@@ -99,7 +98,7 @@ impl ImageResults {
 impl Timed<ImageResults> {
     async fn store_log_messages(
         self,
-        pool: &DataBase,
+        db: &SqliteDatabase,
         id: &str,
         image: &Image,
         architecture: &str,
@@ -160,7 +159,7 @@ impl Timed<ImageResults> {
             ));
         }
 
-        messages::store(pool, id, &messages).await;
+        messages::store(db, id, &messages).await;
 
         Ok(())
     }
@@ -202,14 +201,17 @@ async fn scan_arch_image(
 }
 
 async fn is_digest_excluded(
-    pool: &DataBase,
+    db: &SqliteDatabase,
     id: &str,
     image: &Image,
     digest: Option<&Digest>,
 ) -> bool {
     if let Some(digest) = digest {
         let digest = image.clone().replace_tag(digest.as_ref().to_owned());
-        let image_state = DBImages::new(pool, (id, &digest)).fetch().await;
+        let image_state = match db.conn().await {
+            Ok(mut conn) => conn.cis_image_state(id, digest.clone()).await,
+            Err(error) => Err(error),
+        };
         tracing::debug!(?image_state, %image, %digest, id);
         matches!(image_state, Ok(Some(ImageState::Excluded)))
     } else {
@@ -218,7 +220,7 @@ async fn is_digest_excluded(
 }
 async fn download_and_extract_image<'a>(
     config: Arc<Config>,
-    pool: &DataBase,
+    db: &SqliteDatabase,
     registry: &'a super::InitializedRegistry<'a>,
     image: Image,
 ) -> Result<(Digest, Extractor, Vec<Timing>), ScannerError> {
@@ -234,7 +236,7 @@ async fn download_and_extract_image<'a>(
 
         if digest.is_none() {
             digest = layer.digest.clone();
-            if is_digest_excluded(pool, registry.id.id(), &image, digest.as_ref()).await {
+            if is_digest_excluded(db, registry.id.id(), &image, digest.as_ref()).await {
                 tracing::debug!(?digest, "Aborting download. Because the digest is excluded");
                 return Ok((digest.unwrap_or_default(), extractor, results));
             }
@@ -267,14 +269,14 @@ async fn download_and_extract_image<'a>(
 
 async fn retry_download_and_extract_image<'a>(
     config: Arc<Config>,
-    pool: &DataBase,
+    db: &SqliteDatabase,
     registry: &'a super::InitializedRegistry<'a>,
     image: &Image,
 ) -> Result<(Image, Extractor, Vec<Timing>), ScannerError> {
     // alternatively set back to pending and store retry amount alongside the image
     let mut retries = config.image.scanning_retries;
     loop {
-        match download_and_extract_image(config.clone(), pool, registry, image.clone()).await {
+        match download_and_extract_image(config.clone(), db, registry, image.clone()).await {
             Ok((digest, ex, benched)) => {
                 return Ok((image.clone().replace_tag(digest.into()), ex, benched));
             }
@@ -290,7 +292,7 @@ async fn retry_download_and_extract_image<'a>(
 
 pub async fn scan_image<'a>(
     config: Arc<Config>,
-    pool: DataBase,
+    db: &SqliteDatabase,
     products: Arc<RwLock<Notus>>,
     registry: &'a super::InitializedRegistry<'a>,
 ) -> Result<(), Vec<ScannerError>> {
@@ -301,7 +303,7 @@ pub async fn scan_image<'a>(
         .map_err(|e| vec![ScannerError::from(e)])?;
 
     let (digest, locator_per_arch, layer_timings) =
-        retry_download_and_extract_image(config, &pool, registry, &image)
+        retry_download_and_extract_image(config, db, registry, &image)
             .await
             .map_err(|e| vec![e])?;
     let locator_per_arch = locator_per_arch.locator().await;
@@ -318,7 +320,7 @@ pub async fn scan_image<'a>(
         if let Err(e) = measured
             .and_then(|results| {
                 results.store_log_messages(
-                    &pool,
+                    db,
                     registry.id.id(),
                     &image,
                     locator.architecture(),

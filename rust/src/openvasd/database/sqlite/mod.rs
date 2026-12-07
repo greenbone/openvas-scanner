@@ -251,14 +251,15 @@ impl<'a> Session<'a, PoolConnection<Sqlite>> {
     pub async fn begin_immediate(&mut self) -> anyhow::Result<TxSession<'_>> {
         Ok(Session {
             crypter: self.crypter,
-            conn: (&mut *self.conn).begin_with("BEGIN IMMEDIATE").await?,
+            conn: (*self.conn).begin_with("BEGIN IMMEDIATE").await?,
         })
     }
 }
 
 impl<'a> Session<'a, Transaction<'a, Sqlite>> {
-    pub async fn commit(self) -> Result<(), sqlx::Error> {
-        self.conn.commit().await
+    pub async fn commit(self) -> anyhow::Result<()> {
+        self.conn.commit().await?;
+        Ok(())
     }
 }
 
