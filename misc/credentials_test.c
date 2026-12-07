@@ -156,14 +156,33 @@ Ensure (credentials, ip_equal_compares_by_value)
   assert_false (ip_equal ("10.0.0.1", NULL));
 }
 
+/* Calls ip_match and releases the selected host it returns. */
+static int
+test_ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre)
+{
+  char *host = NULL;
+  int type = 0;
+  int ret = ip_match (cred, ip_str, pre, &host, &type);
+
+  g_free (host);
+  return ret;
+}
+#define ip_match(cred, ip, pre) test_ip_match (cred, ip, pre)
+
+/* Credential with a single target. The target list node is shared, so only
+ * one credential built with it is valid at a time. */
+static GSList single_target_node;
+
 static credential_t
-test_cred (char *hosts, enum host_type type, cred_host_t *host_list)
+test_cred (char *hosts, enum host_type type, cred_host_t *host)
 {
   credential_t cred = {0};
 
-  host_list->hosts = hosts;
-  host_list->type = type;
-  cred.host_list = host_list;
+  host->hosts = hosts;
+  host->type = type;
+  single_target_node.data = host;
+  single_target_node.next = NULL;
+  cred.targets = &single_target_node;
   return cred;
 }
 
@@ -216,10 +235,12 @@ Ensure (credentials, ip_match_invalid_data)
   credential_t cred = {0};
 
   assert_false (ip_match (NULL, "192.168.1.5", NULL));
-  // no host list
+  // no targets
   assert_false (ip_match (&cred, "192.168.1.5", NULL));
-  // host list without hosts
-  cred.host_list = &h;
+  // target without hosts
+  single_target_node.data = &h;
+  single_target_node.next = NULL;
+  cred.targets = &single_target_node;
   assert_false (ip_match (&cred, "192.168.1.5", NULL));
 
   cred = test_cred ("192.168.1.5", HOST_TYPE_IPV4, &h);
@@ -327,6 +348,50 @@ Ensure (credentials, ip_match_cidr_versus_range)
   assert_false (ip_match (&cred, "10.0.0.5", &pre_cidr));
 }
 
+#undef ip_match
+
+Ensure (credentials, ip_match_selects_best_target_of_a_credential)
+{
+  cred_host_t wide = {"10.0.0.0/8", HOST_TYPE_CIDR_BLOCK, 0};
+  cred_host_t narrow = {"10.1.0.0/16", HOST_TYPE_CIDR_BLOCK, 0};
+  cred_host_t other = {"172.16.0.0/12", HOST_TYPE_CIDR_BLOCK, 0};
+  cred_host_t exact = {"10.1.2.3", HOST_TYPE_IPV4, 0};
+  GSList *targets = NULL;
+  credential_t cred = {0};
+  char *host = NULL;
+  int type = 0;
+
+  targets = g_slist_append (targets, &other);
+  targets = g_slist_append (targets, &wide);
+  targets = g_slist_append (targets, &narrow);
+  cred.targets = targets;
+
+  // the most specific matching target is reported
+  assert_true (ip_match (&cred, "10.1.2.3", NULL, &host, &type));
+  assert_string_equal (host, "10.1.0.0/16");
+  assert_equal (type, HOST_TYPE_CIDR_BLOCK);
+  g_free (host);
+  host = NULL;
+
+  // no target contains the host
+  assert_false (ip_match (&cred, "192.168.0.1", NULL, &host, &type));
+  assert_true (host == NULL);
+
+  // a preselected narrower match is kept
+  cred_host_t pre = {"10.1.2.0/24", HOST_TYPE_CIDR_BLOCK, 0};
+  assert_false (ip_match (&cred, "10.1.2.3", &pre, &host, &type));
+  assert_true (host == NULL);
+
+  // an exact IP target wins over the CIDR targets
+  targets = g_slist_append (targets, &exact);
+  assert_true (ip_match (&cred, "10.1.2.3", &pre, &host, &type));
+  assert_string_equal (host, "10.1.2.3");
+  assert_equal (type, HOST_TYPE_IPV4);
+  g_free (host);
+
+  g_slist_free (targets);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -358,6 +423,8 @@ main (int argc, char **argv)
   add_test_with_context (suite, credentials,
                          ip_match_prefers_more_specific_range);
   add_test_with_context (suite, credentials, ip_match_cidr_versus_range);
+  add_test_with_context (suite, credentials,
+                         ip_match_selects_best_target_of_a_credential);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());
