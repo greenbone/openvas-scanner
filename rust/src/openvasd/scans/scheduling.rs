@@ -382,6 +382,17 @@ where
             tracing::debug!(id, "Scan already stopped");
             return Ok(());
         }
+        if current_status.status == models::Phase::Requested {
+            // The scan was never handed to the scanner, so there is nothing to fetch or stop.
+            let changed = self
+                .scan_state
+                .change_state(id, "requested", "stopped")
+                .await?;
+            if changed {
+                tracing::debug!(id, "Changed scan from requested to stopped");
+                return Ok(());
+            }
+        }
 
         self.scan_import_results(id, scan_id.clone()).await?;
         self.scanner.stop_scan(scan_id.clone()).await?;
@@ -741,6 +752,30 @@ pub(crate) mod tests {
             status.iter().filter(|s| s as &str == "requested").count(),
             status.len()
         );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stop_requested_scan_does_not_touch_scanner() -> anyhow::Result<()> {
+        // A requested scan was never handed to the scanner, so the scanner does not know it.
+        let builder = TestScannerBuilder::new()
+            .with_fetch(|id| Err(scanner::Error::ScanNotFound(id.to_string())));
+        let (under_test, known_scans, _guard) = setup_test_env_with_scanner(builder).await?;
+        let id = known_scans[0];
+
+        under_test
+            .on_user_action(&Message::Start(id.to_string()))
+            .await?;
+        under_test
+            .on_user_action(&Message::Stop(id.to_string()))
+            .await?;
+
+        let status: String = query_scalar("SELECT status FROM scans WHERE id = ?")
+            .bind(id)
+            .fetch_one(&under_test.pool)
+            .await?;
+        assert_eq!(status, "stopped");
 
         Ok(())
     }
