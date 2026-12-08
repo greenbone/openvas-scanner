@@ -16,7 +16,7 @@ use scannerlib::{
     utils::scanner_types::{self, ScannerType},
 };
 
-use crate::database::sqlite::scan_storage::ScanStorage;
+use crate::{api::ShutdownHandler, database::sqlite::scan_storage::ScanStorage};
 use tokio::{
     sync::mpsc::{self, Sender},
     time::MissedTickBehavior,
@@ -490,6 +490,7 @@ async fn run_scheduler<S, E>(
     check_interval: std::time::Duration,
     scheduler: ScanScheduler<S, E>,
     feed: orchestrator::Communicator,
+    shutdown_handler: ShutdownHandler,
 ) -> anyhow::Result<mpsc::Sender<Message>>
 where
     S: Scanner + Send + Sync + 'static,
@@ -506,7 +507,8 @@ where
     // tick is waiting for that interval until we check again.
     interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let (sender, mut recv) = mpsc::channel(10);
-    tokio::spawn(async move {
+
+    let handle = tokio::spawn(async move {
         let send_allow = async |msgs: Vec<orchestrator::Allow>| {
             for msg in msgs {
                 tracing::debug!(feed_type=?msg, "Sending feed sync allow.");
@@ -526,18 +528,13 @@ where
                         }
                         Ok(None) => {},
                         Err(error) =>  tracing::warn!(?msg, %error, "Unable to react on feed message"),
-
                     }
-
-
                 }
                 Some(msg) = recv.recv() => {
                     if let Err(error) = scheduler.on_user_action(&msg).await {
                         tracing::warn!(?msg, %error, "Unable to react on message");
                     }
-
                 }
-
                 _ = interval.tick() => {
                     match scheduler.on_schedule().await {
                         Err(error) => tracing::warn!(%error, "Unable to schedule"),
@@ -550,14 +547,40 @@ where
 
                     }
                 }
-
-
                 else => {
                     tracing::debug!("Channel closed, good bye");
                     break;
                 }
             }
         }
+    });
+
+    tokio::spawn(async move {
+        match handle.await {
+            Ok(()) => tracing::error!("Scan scheduler loop stopped unexpectedly"),
+            Err(e) if e.is_panic() => {
+                let payload = e.into_panic();
+                let msg = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("<non-string panic payload>");
+
+                tracing::error!(
+                    panic = msg,
+                    "Scan scheduler panicked; no scans will be started, stopped or have results imported until openvasd is restarted"
+                );
+            }
+            // runtime stopped
+            Err(e) => {
+                tracing::debug!(error = %e, "Scan scheduler task cancelled");
+                return;
+            }
+        }
+
+        tracing::error!("Shutting down openvasd");
+
+        shutdown_handler.manual_shutdown();
     });
 
     Ok(sender)
@@ -569,6 +592,7 @@ pub(super) async fn init_with_scanner<E, S>(
     config: &Config,
     scanner: S,
     feed: orchestrator::Communicator,
+    shutdown_handler: ShutdownHandler,
 ) -> anyhow::Result<Sender<Message>>
 where
     S: Scanner + Send + Sync + 'static,
@@ -585,7 +609,13 @@ where
         lock_file_dir: config.feed.lock_file_dir().to_string_lossy().to_string(),
     };
 
-    run_scheduler(config.scheduler.check_interval, scheduler, feed).await
+    run_scheduler(
+        config.scheduler.check_interval,
+        scheduler,
+        feed,
+        shutdown_handler,
+    )
+    .await
 }
 
 fn openvas_scanner(config: &Config, sudo: bool, redis_url: String) -> openvas::OpenvasScanner {
@@ -603,6 +633,7 @@ pub async fn init<E>(
     crypter: Arc<E>,
     config: &Config,
     feed_status: orchestrator::Communicator,
+    shutdown_handler: ShutdownHandler,
 ) -> anyhow::Result<Sender<Message>>
 where
     E: Crypt + Send + Sync + 'static,
@@ -622,13 +653,29 @@ where
                 config.scanner.ospd.socket.clone(),
                 config.scanner.ospd.read_timeout,
             );
-            init_with_scanner(pool, crypter, config, scanner, feed_status).await
+            init_with_scanner(
+                pool,
+                crypter,
+                config,
+                scanner,
+                feed_status,
+                shutdown_handler,
+            )
+            .await
         }
         scanner_types::ScannerType::Openvas => {
             let redis_url = cmd::get_redis_socket().await;
             let scanner = openvas_scanner(config, cmd::check_sudo(), redis_url);
 
-            init_with_scanner(pool, crypter, config, scanner, feed_status).await
+            init_with_scanner(
+                pool,
+                crypter,
+                config,
+                scanner,
+                feed_status,
+                shutdown_handler,
+            )
+            .await
         }
         scanner_types::ScannerType::Openvasd => {
             let loader = Loader::from_feed_path(&config.feed.path);
@@ -644,7 +691,15 @@ where
                 config.feed.signature_check,
             );
             let scanner = OpenvasdScanner::new(storage, loader, executor, notus);
-            init_with_scanner(pool, crypter, config, scanner, feed_status).await
+            init_with_scanner(
+                pool,
+                crypter,
+                config,
+                scanner,
+                feed_status,
+                shutdown_handler,
+            )
+            .await
         }
         _ => panic!("Invalid Scanner type"),
     }

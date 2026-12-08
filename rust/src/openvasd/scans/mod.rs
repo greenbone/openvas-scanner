@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::api::ShutdownHandler;
 use crate::api::states::ScannerBridge;
 use crate::database::sqlite::DataBase;
 
@@ -14,9 +15,17 @@ pub async fn init(
     pool: DataBase,
     config: &Config,
     feed_status: orchestrator::Communicator,
+    shutdown_handler: ShutdownHandler,
 ) -> anyhow::Result<ScannerBridge> {
     let crypter = Arc::new(Crypter::from_config(&config.storage.to_sqlite_cfg(), &pool).await?);
-    let scheduler = scheduling::init(pool.clone(), crypter.clone(), config, feed_status).await?;
+    let scheduler = scheduling::init(
+        pool.clone(),
+        crypter.clone(),
+        config,
+        feed_status,
+        shutdown_handler,
+    )
+    .await?;
     Ok(ScannerBridge::new(pool, crypter, Some(scheduler)))
 }
 
@@ -44,8 +53,8 @@ pub mod tests {
 
     async fn init(pool: SqlitePool, config: &Config) -> anyhow::Result<ScannerBridge> {
         let ignored = Default::default();
-
-        super::init(pool, config, ignored).await
+        let shutdown_handler = ShutdownHandler::setup_without_signals(Duration::from_secs(1));
+        super::init(pool, config, ignored, shutdown_handler).await
     }
 
     fn generate_hosts() -> Vec<Vec<String>> {
@@ -428,12 +437,14 @@ pub mod tests {
 
         let crypter = Arc::new(Crypter::from_config(&config.storage.to_sqlite_cfg(), &pool).await?);
         let (_, _, communicator) = orchestrator::Communicator::init();
+        let shutdown_handler = ShutdownHandler::setup_without_signals(Duration::from_secs(1));
         let scheduler = scheduling::init_with_scanner(
             pool.clone(),
             crypter.clone(),
             &config,
             scheduling::tests::scanner_succeeded().build(),
             communicator,
+            shutdown_handler,
         )
         .await?;
 

@@ -6,7 +6,11 @@
 //!
 //! This module contains all logic required to run an `axum` based HTTP API and communicate with the
 //! `Scanner` and `Notus` to perform various scan operations.
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use crate::config;
 use crate::database::sqlite::DbGuard;
@@ -21,10 +25,8 @@ use rustls::{
     crypto::CryptoProvider,
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
 };
-use tokio::{
-    signal,
-    sync::{RwLock, oneshot},
-};
+use signal::unix::{SignalKind, signal};
+use tokio::{signal, sync::RwLock, time::timeout};
 
 pub mod states;
 pub mod stream;
@@ -39,6 +41,67 @@ pub mod routes;
 /// The current API version.
 pub const API_VERSION: &str = "1";
 pub type InternalIdentifier = String;
+
+/// Signal and manual shutdown handler.
+///
+/// Used in combination with a [`Handle`] to perform a graceful shutdown for both extern signals
+/// `SIGINT`, `SIGTERM` and `SIGQUIT`, as well as from the internal scheduler.
+///
+/// A special case is `SIGHUP`, which is triggered when the controlling terminal is closed.
+/// Instead of causing a shutdown as well it is being ignored forcing the scanner to keep running.
+#[derive(Clone)]
+pub struct ShutdownHandler {
+    pub handle: Handle<SocketAddr>,
+    pub signal: Arc<OnceLock<i32>>,
+    timeout: Duration,
+}
+
+impl ShutdownHandler {
+    pub fn setup(timeout: Duration) -> anyhow::Result<Self> {
+        let mut sigint = signal(SignalKind::interrupt())?;
+        let mut sigterm = signal(SignalKind::terminate())?;
+        let mut sigquit = signal(SignalKind::quit())?;
+        let mut sighup = signal(SignalKind::hangup())?;
+
+        let this = Self {
+            handle: Handle::new(),
+            signal: Arc::default(),
+            timeout,
+        };
+        let s = this.clone();
+        tokio::spawn(async move {
+            let sig = loop {
+                tokio::select! {
+                    _ = sigint.recv()  => break SIGINT,
+                    _ = sigterm.recv() => break SIGTERM,
+                    _ = sigquit.recv() => break SIGQUIT,
+                    _ = sighup.recv()  => tracing::info!("Ignoring SIGHUP signal."),
+                }
+            };
+            tracing::info!(signal = sig, "Exit based on signal.");
+            let _ = s.signal.set(sig);
+            s.handle.graceful_shutdown(Some(s.timeout));
+        });
+        Ok(this)
+    }
+
+    /// SignalHandler without signal handler for testing since cargo test runs all tests
+    /// in a single process
+    #[cfg(test)]
+    pub fn setup_without_signals(timeout: Duration) -> Self {
+        Self {
+            handle: Handle::new(),
+            signal: Arc::default(),
+            timeout,
+        }
+    }
+
+    /// Issues a manual shutdown from an internal component like the scheduler
+    pub fn manual_shutdown(&self) {
+        let _ = self.signal.set(SIGTERM);
+        self.handle.graceful_shutdown(Some(self.timeout));
+    }
+}
 
 /// Main API configuration.
 pub struct ApiConfig {
@@ -62,6 +125,8 @@ pub struct ApiConfig {
     pub notus: Arc<RwLock<scannerlib::notus::Notus>>,
     /// Enables the `GET /scans` and `GET /container-image-scanner` routes.
     pub enable_additional_routes: bool,
+    /// Intercepts unix signals and issues a graceful shutdown
+    pub shutdown_handler: ShutdownHandler,
     /// Drop guard to guarantee inmemory database deletion
     // TODO: temporary placement until the larger database access refactor
     pub _guard: Option<DbGuard>,
@@ -71,15 +136,6 @@ pub struct ApiConfig {
 ///
 /// Configures the underlying TCP/TLS sockets and serves the REST API via [`axum`].
 pub async fn run(cfg: &ApiConfig) -> anyhow::Result<i32> {
-    // Spawns a task to listen for unix signals and perform graceful shutdowns
-    let (signal_tx, mut signal_rx) = oneshot::channel::<i32>();
-    let shutdown_handle = Handle::default();
-    let handle = shutdown_handle.clone();
-    tokio::spawn(async move {
-        shutdown_signals(signal_tx).await;
-        handle.graceful_shutdown(None);
-    });
-
     let app = router::create_router(cfg);
 
     match (cfg.tls_cfg.certs.as_ref(), cfg.tls_cfg.key.as_ref()) {
@@ -116,7 +172,7 @@ pub async fn run(cfg: &ApiConfig) -> anyhow::Result<i32> {
             // Start with TLS and HTTP2
             axum_server::bind(cfg.address)
                 .acceptor(acceptor)
-                .handle(shutdown_handle)
+                .handle(cfg.shutdown_handler.handle.clone())
                 .serve(app.into_make_service())
                 .await?;
         }
@@ -125,7 +181,7 @@ pub async fn run(cfg: &ApiConfig) -> anyhow::Result<i32> {
 
             // Start without TLS and with HTTP1.1
             axum_server::bind(cfg.address)
-                .handle(shutdown_handle)
+                .handle(cfg.shutdown_handler.handle.clone())
                 .serve(app.into_make_service())
                 .await?;
         }
@@ -135,60 +191,24 @@ pub async fn run(cfg: &ApiConfig) -> anyhow::Result<i32> {
     };
 
     // Gracefully shutdown the database pools
-    cfg.scanner.pool.close().await;
-    cfg.image_scanner.pool.close().await;
+    const DB_TIMEOUT: Duration = Duration::from_secs(10);
+    if timeout(DB_TIMEOUT, cfg.scanner.pool.close()).await.is_err() {
+        tracing::warn!("Scanner DB pool shutdown timed out");
+    }
+    if timeout(DB_TIMEOUT, cfg.image_scanner.pool.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!("Container-image-scanner DB pool shutdown timed out");
+    }
 
     // A non-error termination of axum_serve::serve can only be triggered by a signal
-    signal_rx
-        .try_recv()
-        // Signal based linux exit codes are defined as 128 + signal number
-        .map(|x| 128 + x)
-        .map_err(|e| e.into())
-}
-
-/// Intercepts and processes shutdown signals.
-///
-/// Used in combination with a [`Handle`] to perform a graceful shutdown for the signals
-/// `SIGINT`, `SIGTERM` and `SIGQUIT`.
-///
-/// A special case is `SIGHUP`, which is triggered when the controlling terminal is closed.
-/// Instead of causing a shutdown as well it is being ignored forcing the scanner to keep running.
-async fn shutdown_signals(tx: oneshot::Sender<i32>) {
-    let mut sigint = signal::unix::signal(signal::unix::SignalKind::interrupt())
-        .expect("failed to install signal handler");
-    let mut sigterm = signal::unix::signal(signal::unix::SignalKind::terminate())
-        .expect("failed to install signal handler");
-    let mut sigquit = signal::unix::signal(signal::unix::SignalKind::quit())
-        .expect("failed to install signal handler");
-    let mut sighup = signal::unix::signal(signal::unix::SignalKind::hangup())
-        .expect("failed to install signal handler");
-
-    loop {
-        let signal = tokio::select! {
-            _ = sigint.recv() => {
-                tracing::info!(signal=SIGINT, "Exit based on signal.");
-                SIGINT
-            },
-            _ = sigterm.recv() => {
-                tracing::info!(signal=SIGTERM, "Exit based on signal.");
-                SIGTERM
-            },
-            _ = sigquit.recv() => {
-                tracing::info!(signal=SIGQUIT, "Exit based on signal.");
-                SIGQUIT
-            },
-            // Ignore sighup and keep running
-            _ = sighup.recv() => {
-                tracing::info!("Ignoring SIGHUP signal.");
-                continue
-            }
-        };
-
-        // Send the triggered signal back to the main thread to set the correct exit code
-        tx.send(signal).expect("shutdown signal oneshot channel");
-
-        break;
-    }
+    // Signal based linux exit codes are defined as 128 + signal number
+    cfg.shutdown_handler
+        .signal
+        .get()
+        .map(|s| 128 + s)
+        .ok_or_else(|| anyhow::anyhow!("server stopped without a signal"))
 }
 
 #[cfg(test)]
