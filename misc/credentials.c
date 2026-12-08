@@ -920,7 +920,10 @@ ip_match (credential_t *cred, const char *ip_str, cred_host_t *pre_select_cred,
         }
 
       // Check if the new credential host matches better than the one stored in
-      // preselected.
+      // preselected. When a range and a CIDR cover the same number of hosts
+      // (the network and broadcast addresses of the CIDR are not counted), the
+      // range wins, since it is the more explicit definition. This holds
+      // regardless of which one was preselected first.
       int some_match_flag = 0;
       if (cidr_match && pre_is_cidr // new cidr is better than pre cidr
           && compare_cidrs (pre_selected_aux->hosts, cred_h->hosts) == 1)
@@ -1558,8 +1561,15 @@ compare_range_and_cidr (const char *range_str, const char *cidr_str)
     return -1;
 
   int max_prefix = (cidr_fam == AF_INET) ? 32 : 128;
+  int host_bits = max_prefix - prefix;
   uint128_custom_t range_span = u128_sub (end_ip, start_ip);
-  uint128_custom_t cidr_span = max_host_offset (max_prefix - prefix);
+  uint128_custom_t cidr_span = max_host_offset (host_bits);
+
+  /* The scanner skips the network and broadcast addresses of a CIDR, so only
+   * 2^host_bits - 2 hosts are usable (span = count - 1). Blocks with 1 or 2
+   * addresses keep all of them. */
+  if (host_bits >= 2)
+    cidr_span = u128_sub (cidr_span, (uint128_custom_t) {0, 2});
 
   return (u128_cmp (range_span, cidr_span) > 0) ? 1 : 0;
 }
