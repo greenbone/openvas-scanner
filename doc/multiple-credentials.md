@@ -21,27 +21,42 @@ field ties a credential to specific hosts.
 ]
 ```
 
-**openvasd** handles scan preferences. The first credential without
-`hosts` field (missing or empty) of each service is written as the regular default
-preferences (the samepreferences used before this feature). Credentials with
-`hosts` and later credentials without `hosts` are not written as defaults.
-The complete credential list is serialized into one scan preference,
-`multi-credentials`, as a JSON string.
-**openvas** gets the scan preferences and process them. If `multi-credentials` is set,
-parses it and stores the credential list in `globals->credentials`.
-Later, when a new host process is started and before any plugin
-runs, a function for credential overriding is called. Then, for each
-credential service, iterates over the list of host in a credential and 
-the first credential whose `hosts` list contains the current scanned host is stored
-and will be used for the rest of host scan.
-This only affects the forked per host process, so other hosts are unaffected.
-If nothing matches, the default credential stays in place.
+Each entry of `hosts` can be a single IP address, a CIDR block, a long or
+short range (e.g. `10.0.0.1-10.0.0.20`, `10.0.0.1-20`) or a host name, for
+IPv4 and IPv6. A host name is resolved when the credentials are parsed, and
+the credential is tied to every address it resolves to. An invalid entry, or a
+host name that can't be resolved, is reported as an error.
 
-Summarizing, this are the important rules:
-- Matching is , in the order given in the JSON.
-- A credential without `hosts` never matches in C; it can only be the default,
-  the first one without hosts, per service, set in **openvasd**.
-- Each service is selected independently. E.g. an SSH match doesn't influence SMB.
+**openvasd** handles scan preferences. The first credential without
+`hosts` field (missing or empty) of each service is written as the regular
+default preferences (the same preferences used before this feature).
+Credentials with `hosts` and later credentials without `hosts` are not written
+as defaults. The complete credential list is serialized into one scan
+preference, `multi-credentials`, as a JSON string.
+
+**openvas** gets the scan preferences and processes them. If
+`multi-credentials` is set, it parses it and keeps the credential list in
+memory. Later, when a new host process is started and before any plugin runs,
+the credentials are overridden for that host. For each service, the
+credential with the best match for the scanned host is selected and used for
+the rest of the host scan. This only affects the forked per host process, so
+other hosts are unaffected. If nothing matches, the default credential stays
+in place.
+
+Summarizing, these are the important rules:
+- The best match wins, not the first one. An exact IP address is the best
+  match. Otherwise, the most specific block or range containing the host wins:
+  the one with fewer hosts.
+- The network and broadcast addresses of a CIDR block are not counted as
+  hosts, as they are not scanned.
+- If a range and a CIDR block have the same number of hosts, the range wins,
+  as it is the more explicit definition.
+- If two matches are equally specific, the first one in the order given in the
+  JSON wins.
+- A credential without `hosts` is never matched; it can only be the default,
+  the first one without hosts per service, set in **openvasd**.
+- Each service is selected independently. E.g. an SSH match doesn't influence
+  SMB.
 - A matching credential replaces all values of that service. Missing
   optional values are set to an empty NULL, so nothing leaks from the
   default credential.
