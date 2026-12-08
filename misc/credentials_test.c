@@ -7,6 +7,7 @@
 #include "scanneraux.h"
 
 #include <cgreen/cgreen.h>
+#include <cgreen/internal/assertions_internal.h>
 #include <cgreen/mocks.h>
 #include <gvm/base/hosts.h>
 
@@ -99,15 +100,31 @@ Ensure (credentials, compare_range_and_cidr_compares_address_count)
   // range smaller than the cidr
   assert_equal (compare_range_and_cidr ("10.0.0.1-10.0.0.10", "10.0.0.0/24"),
                 0);
-  // same size is not "strictly more"
-  assert_equal (compare_range_and_cidr ("10.0.0.0-10.0.0.255", "10.0.0.0/24"),
+  // same number of usable hosts is not "strictly more": the network and
+  // broadcast addresses of the cidr are not counted
+  assert_equal (compare_range_and_cidr ("10.0.0.1-10.0.0.254", "10.0.0.0/24"),
                 0);
+  // one more address than the usable hosts of the cidr
+  assert_equal (compare_range_and_cidr ("10.0.0.0-10.0.0.254", "10.0.0.0/24"),
+                1);
+  assert_equal (compare_range_and_cidr ("10.0.0.0-10.0.0.255", "10.0.0.0/24"),
+                1);
+  // /28 has 14 usable hosts
+  assert_equal (compare_range_and_cidr ("192.168.0.5-18", "192.168.0.0/28"), 0);
+  assert_equal (compare_range_and_cidr ("192.168.0.5-20", "192.168.0.0/28"), 1);
   // short range format
   assert_equal (compare_range_and_cidr ("10.0.0.1-10", "10.0.0.0/24"), 0);
 
+  // blocks with one or two addresses keep all of them
+  assert_equal (compare_range_and_cidr ("10.0.0.1-10.0.0.1", "10.0.0.1/32"), 0);
+  assert_equal (compare_range_and_cidr ("10.0.0.1-10.0.0.2", "10.0.0.1/32"), 1);
+  assert_equal (compare_range_and_cidr ("10.0.0.0-10.0.0.1", "10.0.0.0/31"), 0);
+  assert_equal (compare_range_and_cidr ("10.0.0.0-10.0.0.2", "10.0.0.0/31"), 1);
+
   assert_equal (
     compare_range_and_cidr ("2001:db8::1-2001:db8::1:0", "2001:db8::/120"), 1);
-  assert_equal (compare_range_and_cidr ("2001:db8::1-ff", "2001:db8::/120"), 0);
+  assert_equal (compare_range_and_cidr ("2001:db8::1-fe", "2001:db8::/120"), 0);
+  assert_equal (compare_range_and_cidr ("2001:db8::1-ff", "2001:db8::/120"), 1);
 
   // family mismatch and invalid input
   assert_equal (compare_range_and_cidr ("10.0.0.1-10.0.0.10", "2001:db8::/120"),
@@ -348,6 +365,23 @@ Ensure (credentials, ip_match_cidr_versus_range)
   assert_false (ip_match (&cred, "10.0.0.5", &pre_cidr));
 }
 
+Ensure (credentials, ip_match_range_vs_cidr)
+{
+  cred_host_t pre_cidr14 = {"192.168.0.0/28", HOST_TYPE_CIDR_BLOCK, 0};
+  cred_host_t pre_range16 = {"192.168.0.5-20", HOST_TYPE_RANGE_SHORT, 0};
+  cred_host_t pre_range14 = {"192.168.0.5-18", HOST_TYPE_RANGE_SHORT, 0};
+  cred_host_t h;
+  credential_t cred;
+
+  // cidr replaces a bigger range -> 14 vs 16
+  cred = test_cred ("192.168.0.5-20", HOST_TYPE_RANGE_SHORT, &h);
+  assert_equal (ip_match (&cred, "192.168.0.8", &pre_cidr14), 0);
+  // cidr does not replace a smaller range
+  cred = test_cred ("192.168.0.0/28", HOST_TYPE_CIDR_BLOCK, &h);
+  assert_equal (ip_match (&cred, "192.168.0.8", &pre_range16), 1);
+
+  assert_equal (ip_match (&cred, "192.168.0.8", &pre_range14), 0);
+}
 #undef ip_match
 
 Ensure (credentials, ip_match_selects_best_target_of_a_credential)
@@ -425,6 +459,7 @@ main (int argc, char **argv)
   add_test_with_context (suite, credentials, ip_match_cidr_versus_range);
   add_test_with_context (suite, credentials,
                          ip_match_selects_best_target_of_a_credential);
+  add_test_with_context (suite, credentials, ip_match_range_vs_cidr);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());
