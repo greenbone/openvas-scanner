@@ -265,7 +265,12 @@ impl NaslHttp2 {
         // to stream a request body.
         let (response, mut send_stream) = h2.send_request(request, false).unwrap();
         send_stream.send_data(data.into(), true).unwrap();
-        let (head, mut body) = response.await.expect("some response").into_parts();
+        let (head, mut body) = match response.await {
+            Ok(r) => r.into_parts(),
+            Err(_) => {
+                return Err(HttpError::Custom("no_response".to_string()));
+            }
+        };
 
         // The `flow_control` handle allows the caller to manage
         // flow control.

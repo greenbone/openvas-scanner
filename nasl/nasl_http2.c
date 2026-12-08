@@ -559,7 +559,6 @@ nasl_http2_set_custom_header (lex_ctxt *lexic)
   unsigned int table_slot;
   int handle_id = get_int_var_by_name (lexic, "handle", -1);
   char *headeritem = get_str_var_by_name (lexic, "header_item");
-  struct curl_slist *custom_header_aux = NULL;
 
   if (handle_id < 0 || headeritem == NULL)
     {
