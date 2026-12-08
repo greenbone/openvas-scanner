@@ -649,8 +649,8 @@ res_cleanup:
 
   if (total_err > 0)
     {
-      g_warning ("%s: %d errors were found during credential parsing", __func__,
-                 total_err);
+      *err = g_strdup_printf ("%d errors were found during credential parsing",
+                              total_err);
       ret = -1;
     }
 
