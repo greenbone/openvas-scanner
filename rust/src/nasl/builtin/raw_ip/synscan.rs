@@ -27,6 +27,8 @@ const MIN_ALLOWED_PACKET_LEN: usize = 16;
 const L2_FRAME_OFFSET: usize = 16;
 const BITS_PER_WORD_IP_HEADER_LEN_INCREMENT: usize = 32;
 const BITS_PER_BYTE: usize = 8;
+/// Minimum IPv4 header length in bytes (IHL = 5)
+const MIN_IPV4_HEADER_LEN: usize = 20;
 
 struct PktCodec;
 
@@ -63,14 +65,17 @@ fn process_ipv4_packet(packet: &[u8]) -> Result<Option<u16>, SynScanError> {
     // Then, the header length in bytes is = hl * 32 bits per words / 8bits per byte;
     let header_len =
         pkt.get_header_length() as usize * BITS_PER_WORD_IP_HEADER_LEN_INCREMENT / BITS_PER_BYTE;
-    let l2_and_ip_header = header_len + L2_FRAME_OFFSET;
+    // The IP header length is an untrusted input, check against the minimal IPv4 header length
+    if header_len < MIN_IPV4_HEADER_LEN {
+        return Err(SynScanError::WrongPacketLength);
+    }
+    let payload = packet
+        .get(L2_FRAME_OFFSET + header_len..)
+        .ok_or(SynScanError::WrongPacketLength)?;
     if pkt.get_next_level_protocol() == IpNextHeaderProtocols::Tcp {
-        let tcp_packet =
-            TcpPacket::new(&packet[l2_and_ip_header..]).ok_or_else(|| {
-                SynScanError::CreateTcpPacketFromWrongBufferSize(
-                    packet[l2_and_ip_header..].len() as i64
-                )
-            })?;
+        let tcp_packet = TcpPacket::new(payload).ok_or(
+            SynScanError::CreateTcpPacketFromWrongBufferSize(payload.len() as i64),
+        )?;
         if tcp_packet.get_destination() == FILTER_PORT {
             return Ok(Some(tcp_packet.get_source()));
         };
@@ -230,4 +235,28 @@ pub struct SynScan;
 function_set! {
     SynScan,
     (plugin_run_synscan)
+}
+
+#[cfg(test)]
+mod ipv4_header_len_tests {
+    use super::*;
+
+    fn short_ipv4_frame(ihl: u8) -> Vec<u8> {
+        let mut p = vec![0u8; L2_FRAME_OFFSET + 24];
+        p[14] = 0x08;
+        p[15] = 0x00;
+        p[L2_FRAME_OFFSET] = 0x40 | (ihl & 0x0f);
+        p[L2_FRAME_OFFSET + 9] = 6; // TCP
+        p
+    }
+
+    #[test]
+    fn oversized_ihl_is_rejected_without_panic() {
+        assert!(process_packet(&short_ipv4_frame(15)).is_err());
+    }
+
+    #[test]
+    fn undersized_ihl_is_rejected() {
+        assert!(process_packet(&short_ipv4_frame(2)).is_err());
+    }
 }
