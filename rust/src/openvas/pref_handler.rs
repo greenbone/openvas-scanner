@@ -519,11 +519,10 @@ where
                                     ));
                     }
                 }
-
-                // TODO: maybe treat as ssh?
-                Service::Generic => unreachable!(
-                    "OpenVAS is not aware about service::generic it was introduced for image-scanner"
-                ),
+                Service::Generic => {
+                    tracing::warn!("The generic credentials type is not supported by openvas");
+                    continue;
+                }
             }
         }
 
