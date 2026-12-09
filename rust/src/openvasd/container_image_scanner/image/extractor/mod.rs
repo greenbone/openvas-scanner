@@ -9,7 +9,7 @@ use bzip2::read::BzDecoder;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use sha2::{Digest as _, Sha256};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 use std::{path::Path, sync::Arc, time::Duration};
 use thiserror::Error;
 use tokio::{fs::File, io::BufReader};
@@ -23,7 +23,19 @@ pub enum ExtractorError {
     IoWithContext(std::io::Error, String),
     #[error("Wrong target path {0}: must be absolute path to existing directory.")]
     WrongTargetDir(PathBuf),
+    #[error("Extracted files exceed the per image limit of {0} bytes.")]
+    ImageBudgetExceeded(u64),
 }
+
+/// Upper bound for the files extracted from one image, summed over all of its
+/// architectures. A manifest list can advertise any number of architectures
+/// that all reuse the same layer, so the per-file limits alone do not bound
+/// disk usage. This counts what is on disk, so a file rewritten by every
+/// layer (e.g. the dpkg status) is only counted once.
+const IMAGE_EXTRACTION_BUDGET: u64 = 4 * 1024 * 1024 * 1024;
+/// Upper bound for the decompressed size of a single layer. Far above real
+/// layers; stops decompression bombs from keeping a thread busy indefinitely.
+const MAX_DECOMPRESSED_LAYER_SIZE: u64 = 64 * 1024 * 1024 * 1024;
 
 impl ExtractorError {
     fn io_with_context(error: io::Error, msg: String) -> Self {
@@ -68,6 +80,8 @@ pub struct Extractor {
     // is used for warnings when an layer was missing that it won't repeat the warning.
     offset: usize,
     last_index: usize,
+    // bytes currently extracted for this image, over all architectures
+    extracted_bytes: u64,
 }
 
 async fn ensure_dir_exists(path: &Path) -> Result<(), ExtractorError> {
@@ -106,6 +120,7 @@ impl Extractor {
             offset: 0,
             last_index: 0,
             architecture: vec![],
+            extracted_bytes: 0,
         })
     }
 
@@ -147,27 +162,33 @@ impl Extractor {
         }
         ensure_dir_exists(&base).await?;
 
+        let mut extracted_bytes = self.extracted_bytes;
         let (duration, result) = Timed::measure(tokio::task::spawn_blocking(move || {
-            unpack_layer(&layer.data, &base, |p| {
-                let result = detection::OS_FILES
+            let result = unpack_layer(&layer.data, &base, &mut extracted_bytes, |p| {
+                let limit = detection::OS_FILES
                     .iter()
+                    .map(|x| (*x, detection::OS_FILE_MAX_SIZE))
                     .chain(packages::package_files())
-                    .filter(|x| !x.is_empty())
-                    .any(|x| p.ends_with(x));
+                    .filter(|(x, _)| !x.is_empty())
+                    .find(|(x, _)| p == Path::new(x))
+                    .map(|(_, limit)| limit);
 
                 tracing::trace!(
                     base=?base,
                     path = ?p,
-                    result,
+                    ?limit,
                     "Checked for white listing"
                 );
 
-                result
-            })
+                limit
+            });
+            (result, extracted_bytes)
         }))
         .await
         .unpack();
-        result.expect("Task has panicked")?;
+        let (result, extracted_bytes) = result.expect("Task has panicked");
+        self.extracted_bytes = extracted_bytes;
+        result?;
         Ok(duration)
     }
 }
@@ -243,8 +264,23 @@ impl FileSystemLocator {
 
         Box::pin(async move {
             let element = name.split('/').fold(base, |a, b| a.join(b));
-            if !element.exists() {
-                return Err(LocatorError::NotFound(name.to_owned()));
+            // Do not follow links: only regular files written by the extractor
+            // are valid. Anything else counts as missing
+            match tokio::fs::symlink_metadata(&element).await {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => {
+                    tracing::warn!(path = ?element, "Ignoring non-regular file");
+                    return Err(LocatorError::NotFound(name));
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    return Err(LocatorError::NotFound(name));
+                }
+                Err(e) => return Err(LocatorError::ReadError(e)),
             }
             File::open(&element)
                 .await
@@ -263,20 +299,66 @@ impl FileSystemLocator {
 fn unpack_layer(
     layer: &[u8],
     target_dir: &Path,
-    predicate: impl Fn(&Path) -> bool,
+    extracted_bytes: &mut u64,
+    predicate: impl Fn(&Path) -> Option<u64>,
 ) -> Result<(), ExtractorError> {
     if !target_dir.is_absolute() || !target_dir.exists() || !target_dir.is_dir() {
         return Err(ExtractorError::WrongTargetDir(target_dir.to_path_buf()));
     }
     tracing::trace!(layer_size = layer.len(), "layer_size");
-    let dec = create_decoder(layer)?;
+    let dec = LimitedReader {
+        inner: create_decoder(layer)?,
+        remaining: MAX_DECOMPRESSED_LAYER_SIZE,
+    };
 
-    match unpack(target_dir, &predicate, dec) {
+    match unpack(
+        target_dir,
+        &predicate,
+        dec,
+        IMAGE_EXTRACTION_BUDGET,
+        extracted_bytes,
+    ) {
         Ok(x) => Ok(x),
         Err(error) => {
             tracing::trace!(%error, "We try one more time with cursor as the first file name may start with a magic header");
-            unpack(target_dir, predicate, std::io::Cursor::new(layer)).map_err(|_| error)
+            // Bounded by the layer size, no LimitedReader needed.
+            unpack(
+                target_dir,
+                predicate,
+                std::io::Cursor::new(layer),
+                IMAGE_EXTRACTION_BUDGET,
+                extracted_bytes,
+            )
+            .map_err(|_| error)
         }
+    }
+}
+
+/// Fails reads once more than `remaining` bytes were produced. Unlike
+/// `Read::take` this is an error, not a silent truncation.
+struct LimitedReader<R> {
+    inner: R,
+    remaining: u64,
+}
+
+impl<R: io::Read> io::Read for LimitedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.remaining == 0 {
+            // A stream ending exactly at the limit is fine.
+            let mut probe = [0u8; 1];
+            return match self.inner.read(&mut probe)? {
+                0 => Ok(0),
+                _ => Err(io::Error::other(
+                    "decompressed layer exceeds the size limit",
+                )),
+            };
+        }
+        let max = buf
+            .len()
+            .min(self.remaining.min(usize::MAX as u64) as usize);
+        let n = self.inner.read(&mut buf[..max])?;
+        self.remaining -= n as u64;
+        Ok(n)
     }
 }
 
@@ -315,10 +397,51 @@ fn create_decoder<'a>(bytes: &'a [u8]) -> Result<Box<dyn std::io::Read + 'a>, Ex
     })
 }
 
+fn normalize_entry_path(path: &Path) -> Option<PathBuf> {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => return None,
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    Some(normalized)
+}
+
+fn regular_file_size(path: &Path) -> u64 {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .unwrap_or(0)
+}
+
+/// A later layer replaced a whitelisted file with something that is not
+/// extracted. Remove the copy from an earlier layer so it cannot shadow the
+/// current state of the image. Returns the number of bytes freed.
+fn remove_stale(target_dir: &Path, path: &Path) -> u64 {
+    let file = target_dir.join(path);
+    let size = regular_file_size(&file);
+    match std::fs::remove_file(&file) {
+        Ok(()) => {
+            tracing::debug!(?path, "Removed file from earlier layer");
+            size
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+        Err(e) => {
+            tracing::warn!(?path, error = %e, "Unable to remove file from earlier layer");
+            0
+        }
+    }
+}
+
 fn unpack<R>(
     target_dir: &Path,
-    predicate: impl Fn(&Path) -> bool,
+    predicate: impl Fn(&Path) -> Option<u64>,
     dec: R,
+    image_budget: u64,
+    extracted_bytes: &mut u64,
 ) -> Result<(), ExtractorError>
 where
     R: std::io::Read,
@@ -328,11 +451,48 @@ where
     archive.set_unpack_xattrs(true);
     for entry in archive.entries()? {
         let mut entry = entry?;
-        let path = entry.path()?;
+        // Exact matching bounds the number of extracted files, and with the
+        // per-file limits also the disk usage, by the whitelist.
+        let Some(path) = normalize_entry_path(&entry.path()?) else {
+            continue;
+        };
+        let Some(max_size) = predicate(&path) else {
+            continue;
+        };
 
-        if predicate(&path) {
-            entry.unpack_in(target_dir)?;
+        // Only regular files: symlinks would let the locator read host files,
+        // hard links and special files are never valid package DBs.
+        let kind = entry.header().entry_type();
+        if !(kind.is_file() || kind.is_contiguous()) {
+            tracing::debug!(
+                ?path,
+                ?kind,
+                "Skipping whitelisted path that is not a regular file"
+            );
+            *extracted_bytes = extracted_bytes.saturating_sub(remove_stale(target_dir, &path));
+            continue;
         }
+
+        if entry.size() > max_size {
+            tracing::warn!(
+                ?path,
+                size = entry.size(),
+                max_size,
+                "Skipping whitelisted file that exceeds the size limit"
+            );
+            *extracted_bytes = extracted_bytes.saturating_sub(remove_stale(target_dir, &path));
+            continue;
+        }
+
+        // The new file replaces the one from an earlier layer, if any.
+        let replaced = regular_file_size(&target_dir.join(&path));
+        let new_total = extracted_bytes.saturating_sub(replaced) + entry.size();
+        if new_total > image_budget {
+            return Err(ExtractorError::ImageBudgetExceeded(image_budget));
+        }
+
+        entry.unpack_in(target_dir)?;
+        *extracted_bytes = new_total;
     }
     Ok(())
 }
@@ -381,6 +541,172 @@ mod tests {
             std::fs::read_to_string(important_file).unwrap(),
             "do not delete"
         );
+    }
+
+    const OS_RELEASE: &[u8] = b"ID=debian\nVERSION_ID=\"12\"\nVERSION=\"12 (bookworm)\"\n";
+
+    enum TestEntry<'a> {
+        File(&'a str, &'a [u8]),
+        Symlink(&'a str, &'a str),
+    }
+
+    fn layer(entries: &[TestEntry]) -> Vec<u8> {
+        let mut data = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut data);
+            for entry in entries {
+                let mut header = tar::Header::new_gnu();
+                header.set_mode(0o644);
+                match entry {
+                    TestEntry::File(path, content) => {
+                        header.set_size(content.len() as u64);
+                        header.set_cksum();
+                        builder.append_data(&mut header, path, *content).unwrap();
+                    }
+                    TestEntry::Symlink(path, target) => {
+                        header.set_entry_type(tar::EntryType::Symlink);
+                        header.set_size(0);
+                        builder.append_link(&mut header, path, target).unwrap();
+                    }
+                }
+            }
+            builder.finish().unwrap();
+        }
+        data
+    }
+
+    async fn extract_layers(layers: Vec<Vec<u8>>) -> (FileSystemLocator, tempfile::TempDir) {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        config.image.extract_to = ImageExtractionLocation::File(temp_dir.path().join("cache"));
+        let image = ImageID {
+            id: "test".to_string(),
+            image: "oci://localhost/test:latest".to_string(),
+        };
+        let mut extractor = Extractor::initialize(Arc::new(config), image)
+            .await
+            .unwrap();
+        for (index, data) in layers.into_iter().enumerate() {
+            let layer = PackedLayer {
+                data,
+                index,
+                digest: None,
+                arch: "amd64".to_string(),
+                download_time: Duration::default(),
+            };
+            extractor.extract(layer).await.unwrap();
+        }
+        let locator = extractor.locator().await.pop().unwrap();
+        (locator, temp_dir)
+    }
+
+    #[test]
+    fn image_budget_counts_disk_usage_over_all_architectures() {
+        let budget = 2 * OS_RELEASE.len() as u64;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut extracted_bytes = 0;
+        let mut unpack_into = |arch: &str| {
+            let target = tmp.path().join(arch);
+            std::fs::create_dir_all(&target).unwrap();
+            let data = layer(&[TestEntry::File("etc/os-release", OS_RELEASE)]);
+            unpack(
+                &target,
+                |_| Some(u64::MAX),
+                std::io::Cursor::new(data),
+                budget,
+                &mut extracted_bytes,
+            )
+        };
+
+        // Rewriting the same file in every layer replaces it, so it is only counted once.
+        for _ in 0..5 {
+            unpack_into("amd64").unwrap();
+        }
+        unpack_into("arm64").unwrap();
+        // A third architecture with the same layer exceeds the budget.
+        assert!(matches!(
+            unpack_into("s390x"),
+            Err(ExtractorError::ImageBudgetExceeded(_))
+        ));
+    }
+
+    #[test]
+    fn limited_reader_fails_instead_of_truncating() {
+        let read_all = |remaining| {
+            let mut reader = LimitedReader {
+                inner: &[0u8; 100][..],
+                remaining,
+            };
+            std::io::Read::read_to_end(&mut reader, &mut Vec::new())
+        };
+
+        assert_eq!(read_all(100).unwrap(), 100);
+        assert!(read_all(99).is_err());
+    }
+
+    #[tokio::test]
+    async fn symlink_to_host_file_is_not_followed() {
+        let host = tempfile::tempdir().unwrap();
+        let host_file = host.path().join("os-release");
+        std::fs::write(&host_file, OS_RELEASE).unwrap();
+
+        let (locator, _tmp) = extract_layers(vec![layer(&[TestEntry::Symlink(
+            "etc/os-release",
+            host_file.to_str().unwrap(),
+        )])])
+        .await;
+
+        assert!(matches!(
+            detection::operating_system(&locator).await,
+            Err(detection::OperatingSystemDetectionError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn relative_os_release_symlink_falls_back_to_usr_lib() {
+        let (locator, _tmp) = extract_layers(vec![layer(&[
+            TestEntry::Symlink("etc/os-release", "../usr/lib/os-release"),
+            TestEntry::File("usr/lib/os-release", OS_RELEASE),
+        ])])
+        .await;
+
+        let os = detection::operating_system(&locator).await.unwrap();
+        assert_eq!(os.name, "debian");
+    }
+
+    #[tokio::test]
+    async fn stale_file_from_earlier_layer_is_removed() {
+        let old = b"ID=old\nVERSION_ID=\"1\"\nVERSION=\"1\"\n";
+        let (locator, _tmp) = extract_layers(vec![
+            layer(&[TestEntry::File("etc/os-release", old)]),
+            layer(&[
+                TestEntry::Symlink("etc/os-release", "../usr/lib/os-release"),
+                TestEntry::File("usr/lib/os-release", OS_RELEASE),
+            ]),
+        ])
+        .await;
+
+        let os = detection::operating_system(&locator).await.unwrap();
+        assert_eq!(os.name, "debian");
+    }
+
+    #[tokio::test]
+    async fn nested_and_oversized_files_are_not_extracted() {
+        let big = vec![b'A'; detection::OS_FILE_MAX_SIZE as usize + 1];
+        let (locator, _tmp) = extract_layers(vec![layer(&[
+            TestEntry::File("foo/etc/os-release", OS_RELEASE),
+            TestEntry::File("etc/os-release", &big),
+        ])])
+        .await;
+
+        assert!(matches!(
+            locator.locate("foo/etc/os-release").await,
+            Err(LocatorError::NotFound(_))
+        ));
+        assert!(matches!(
+            locator.locate("etc/os-release").await,
+            Err(LocatorError::NotFound(_))
+        ));
     }
 
     fn layer_with_os_release() -> Vec<u8> {

@@ -8,6 +8,10 @@ use crate::container_image_scanner::image::extractor::{FileSystemLocator, Locato
 
 pub struct DPKGStatusFile;
 
+/// Largest dpkg status file the extractor accepts. A desktop install with
+/// ~2400 packages is ~2.6 MiB.
+pub(super) const MAX_FILE_SIZE: u64 = 64 * 1024 * 1024;
+
 impl DPKGStatusFile {
     pub(super) const fn wanted_files() -> &'static [&'static str] {
         &["var/lib/dpkg/status"]
