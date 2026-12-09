@@ -512,18 +512,17 @@ credential_new (cJSON *service_obj, char *service, GSList *cred_targets,
       g_warning ("%s: Unknown credential service type %s", __func__, service);
       ret = 1;
     }
-  if (ret == 0)
-    (*globals)->credentials =
-      g_slist_append ((*globals)->credentials, credential);
-  else
+
+  if (ret != 0)
     {
       g_free (credential);
       g_warning ("%s: not possible to parse a credential. Missing information",
                  __func__);
+      return 1;
     }
 
-  if (ret != 0)
-    return 1;
+  (*globals)->credentials =
+    g_slist_append ((*globals)->credentials, credential);
 
   return ret;
 }
