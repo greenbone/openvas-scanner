@@ -6,7 +6,7 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{DBI, errors::RpmdbError};
+use crate::{DBI, entry::HEADER_MAX_BYTES, errors::RpmdbError};
 
 const NDB_SLOT_ENTRIES_PER_PAGE: u32 = 4096 / 16;
 const NDB_HEADER_MAGIC: u32 =
@@ -94,7 +94,7 @@ impl DBI for Ndb {
                 continue;
             }
 
-            let offset = (slot.blk_offset * NDB_BLOB_HEADER_SIZE) as u64;
+            let offset = slot.blk_offset as u64 * NDB_BLOB_HEADER_SIZE as u64;
             self.reader.seek(SeekFrom::Start(offset))?;
 
             let ndb_blob_header: NdbBlobHeader = bincode::deserialize_from(&mut self.reader)?;
@@ -110,6 +110,13 @@ impl DBI for Ndb {
                 return Err(RpmdbError::ParseNdbFile(msg));
             }
 
+            if ndb_blob_header.blob_len as usize > HEADER_MAX_BYTES {
+                let msg = format!(
+                    "blob too large for pkg {}: {}",
+                    slot.pgk_index, ndb_blob_header.blob_len
+                );
+                return Err(RpmdbError::ParseNdbFile(msg));
+            }
             let mut buf = vec![0; ndb_blob_header.blob_len as usize];
             self.reader.read_exact(&mut buf)?;
 
