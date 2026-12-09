@@ -557,6 +557,7 @@ _regreplace (const char *pattern, const char *replace, const char *string,
       if (err && err != REG_NOMATCH)
         {
           g_free (buf);
+          regfree (&re);
           return (NULL);
         }
       if (!err)
@@ -702,6 +703,7 @@ nasl_ereg_replace (lex_ctxt *lexic)
     string = g_strdup (string);
 
   r = _regreplace (pattern, replace, string, icase, 1);
+  g_free (string);
   if (r == NULL)
     return FAKE_CELL;
 
@@ -885,6 +887,7 @@ nasl_eregmatch (lex_ctxt *lexic)
     {
       nasl_perror (lexic, "regmatch() : regcomp() failed for pattern '%s'.\n",
                    pattern);
+      g_free (string);
       return NULL;
     }
   retc = alloc_typed_cell (DYN_ARRAY);
@@ -895,6 +898,8 @@ nasl_eregmatch (lex_ctxt *lexic)
       if (regexec (&re, string, (size_t) NS, subs, 0) != 0)
         {
           regfree (&re);
+          g_free (string);
+          deref_cell (retc);
           return NULL;
         }
 
@@ -954,6 +959,7 @@ nasl_eregmatch (lex_ctxt *lexic)
     }
 
   regfree (&re);
+  g_free (string);
   return retc;
 }
 
