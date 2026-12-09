@@ -25,6 +25,8 @@ pub enum ExtractorError {
     WrongTargetDir(PathBuf),
     #[error("Extracted files exceed the per image limit of {0} bytes.")]
     ImageBudgetExceeded(u64),
+    #[error("Layer extraction aborted unexpectedly.")]
+    Aborted,
 }
 
 /// Upper bound for the files extracted from one image, summed over all of its
@@ -186,7 +188,10 @@ impl Extractor {
         }))
         .await
         .unpack();
-        let (result, extracted_bytes) = result.expect("Task has panicked");
+        let (result, extracted_bytes) = result.map_err(|e| {
+            tracing::warn!(%e, "Layer extraction panicked");
+            ExtractorError::Aborted
+        })?;
         self.extracted_bytes = extracted_bytes;
         result?;
         Ok(duration)
@@ -373,20 +378,20 @@ fn create_decoder<'a>(bytes: &'a [u8]) -> Result<Box<dyn std::io::Read + 'a>, Ex
     // https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md
     const ZSTD_ID: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
-    Ok(if bytes[0..2] == GZIP_ID {
+    Ok(if bytes.starts_with(&GZIP_ID) {
         tracing::trace!("GZIP");
         Box::new(GzDecoder::new(bytes))
-    } else if bytes[0..2] == ZLIB_NO_ID
-        || bytes[0..2] == ZLIB_FAST_ID
-        || bytes[0..2] == ZLIB_DEFAULT_ID
-        || bytes[0..2] == ZLIB_BEST_ID
+    } else if bytes.starts_with(&ZLIB_NO_ID)
+        || bytes.starts_with(&ZLIB_FAST_ID)
+        || bytes.starts_with(&ZLIB_DEFAULT_ID)
+        || bytes.starts_with(&ZLIB_BEST_ID)
     {
         tracing::trace!("ZLIB");
         Box::new(ZlibDecoder::new(bytes))
-    } else if bytes[0..3] == BZIP2_ID {
+    } else if bytes.starts_with(&BZIP2_ID) {
         tracing::trace!("BZIP2");
         Box::new(BzDecoder::new(bytes))
-    } else if bytes[0..4] == ZSTD_ID {
+    } else if bytes.starts_with(&ZSTD_ID) {
         tracing::trace!("ZSTD");
         let dec = ZstdDecoder::new(bytes)
             .map_err(|e| ExtractorError::io_with_context(e, "While reading bytes".into()))?;
