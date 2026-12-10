@@ -340,7 +340,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   if (curl_easy_setopt (handle, CURLOPT_URL, url->str) != CURLE_OK)
     {
       g_warning ("Not possible to set the URL");
-      curl_easy_cleanup (handle);
+      g_string_free (url, TRUE);
       return NULL;
     }
   g_string_free (url, TRUE);
@@ -358,7 +358,6 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
         {
           g_warning ("%s: Failed to set CA certificate: %s", __func__,
                      curl_easy_strerror (ret));
-          curl_easy_cleanup (handle);
           return NULL;
         }
     }
@@ -427,7 +426,6 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   if ((ret = curl_easy_perform (handle)) != CURLE_OK)
     {
       g_warning ("%s: Error sending request: %d", __func__, ret);
-      curl_easy_cleanup (handle);
       g_free (response.ptr);
       return NULL;
     }
