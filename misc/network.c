@@ -2339,7 +2339,9 @@ getpts (char *origexpr, int *len)
 
   if ((s_end = strstr (expr, "U:")) != NULL)
     {
-      if (s_end[-1] == ',')
+      // s_end != expr makes sure that the string is preceeded by at least on
+      // byte, prevents heap under-read / -write
+      if (s_end != expr && s_end[-1] == ',')
         s_end--;
       s_end[0] = '\0';
     }
@@ -2363,13 +2365,15 @@ getpts (char *origexpr, int *len)
         }
       if (start < 1)
         start = 1;
+      if (end > 65535)
+        end = 65535;
       if (start > end)
         {
           g_free (mem);
           g_free (ports);
           return NULL;
         }
-      for (j = start; j <= end; j++)
+      for (j = start; j <= end && i < 65535; j++)
         ports[i++] = j;
       expr = p + 1;
     }
@@ -2388,13 +2392,15 @@ getpts (char *origexpr, int *len)
     }
   if (start < 1)
     start = 1;
+  if (end > 65535)
+    end = 65535;
   if (start > end)
     {
       g_free (mem);
       g_free (ports);
       return NULL;
     }
-  for (j = start; j <= end; j++)
+  for (j = start; j <= end && i < 65535; j++)
     ports[i++] = j;
   ports[i++] = 0;
 
