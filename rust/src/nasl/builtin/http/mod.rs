@@ -23,12 +23,14 @@ use std::time::Duration;
 
 use rustls::{ClientConfig, RootCertStore};
 use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
     sync::{Mutex, MutexGuard},
 };
 use tokio_rustls::TlsConnector;
 
 const TIMEOUT_SEC: u64 = 20;
+const PROBE_TIMEOUT_SEC: u64 = 5;
 
 use super::{
     NaslSockets,
@@ -37,6 +39,48 @@ use super::{
         socket::{close_shared, open_sock_tcp_shared},
     },
 };
+
+async fn test_http1<S>(mut stream: S, host: &str) -> Option<&'static str>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let req = format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).await.ok()?;
+    let mut buf = [0u8; 8];
+    stream.read_exact(&mut buf).await.ok()?;
+    match &buf {
+        b"HTTP/1.1" => Some("HTTP/1.1"),
+        b"HTTP/1.0" => Some("HTTP/1.0"),
+        _ => None,
+    }
+}
+
+async fn check_server_http_version(ip_str: &str, port: u16, tls: bool) -> &'static str {
+    let probe = async {
+        let tcp = TcpStream::connect(format!("{ip_str}:{port}")).await.ok()?;
+        if !tls {
+            return test_http1(tcp, ip_str).await;
+        }
+        // Insecure is in purpose, so we don't require certs for the version check.
+        let mut config = ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerifier))
+            .with_no_client_auth();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let server_name = ip_str.to_owned().try_into().ok()?;
+        let stream = TlsConnector::from(Arc::new(config))
+            .connect(server_name, tcp)
+            .await
+            .ok()?;
+        test_http1(stream, ip_str).await
+    };
+    // Returns "unknown" if the server does not answer with HTTP/1.x.
+    tokio::time::timeout(Duration::from_secs(PROBE_TIMEOUT_SEC), probe)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or("unknown")
+}
 
 async fn get_user_agent(ctx: &ScanCtx, script_ctx: &ScriptCtx<'_>) -> Result<String, FnError> {
     match script_ctx
@@ -365,6 +409,16 @@ impl NaslHttp2 {
         {
             Ok(Ok(res)) => res,
             Ok(Err(e)) => {
+                // Same format as C. The error is returned to the script.
+                if matches!(&e, HttpError::H2(_))
+                    || matches!(&e, HttpError::Custom(m) if m == "no_response")
+                {
+                    let version = check_server_http_version(target_str, port, tls).await;
+                    let msg =
+                        format!("Error sending request: {e} (server HTTP version: {version})");
+                    tracing::warn!("http2_req: {msg}");
+                    return Ok(NaslValue::String(msg));
+                }
                 tracing::warn!("http2_req: Error sending request: {e}");
                 return Ok(NaslValue::Null);
             }

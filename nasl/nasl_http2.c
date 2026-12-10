@@ -259,6 +259,51 @@ header_callback_fn (char *buffer, size_t size, size_t nmemb,
   return size * nmemb;
 }
 
+static size_t
+dummy_callback (void *ptr, size_t size, size_t nmemb, void *userdata)
+{
+  (void) ptr;
+  (void) userdata;
+  return size * nmemb;
+}
+
+/**
+ * @brief Find out which HTTP/1.x version a server speaks, after an HTTP/2
+ * request failed.
+ * @return "HTTP/1.0", "HTTP/1.1" or "unknown".
+ */
+static const char *
+check_server_http_version (const char *url)
+{
+  const char *version = "unknown";
+  long http_version = 0;
+  CURL *probe = curl_easy_init ();
+
+  if (!probe)
+    return version;
+
+  curl_easy_setopt (probe, CURLOPT_URL, url);
+  curl_easy_setopt (probe, CURLOPT_HTTP_VERSION, (long) CURL_HTTP_VERSION_1_1);
+  curl_easy_setopt (probe, CURLOPT_NOBODY, 1L);
+  curl_easy_setopt (probe, CURLOPT_TIMEOUT, 5L);
+  curl_easy_setopt (probe, CURLOPT_SSL_VERIFYPEER, 0L);
+  curl_easy_setopt (probe, CURLOPT_SSL_VERIFYHOST, 0L);
+  curl_easy_setopt (probe, CURLOPT_WRITEFUNCTION, dummy_callback);
+
+  if (curl_easy_perform (probe) == CURLE_OK
+      && curl_easy_getinfo (probe, CURLINFO_HTTP_VERSION, &http_version)
+           == CURLE_OK)
+    {
+      if (http_version == CURL_HTTP_VERSION_1_0)
+        version = "HTTP/1.0";
+      else if (http_version == CURL_HTTP_VERSION_1_1)
+        version = "HTTP/1.1";
+    }
+
+  curl_easy_cleanup (probe);
+  return version;
+}
+
 /**
  * @brief Perform an HTTP request. Forcing HTTP2 if possible.
  * @naslnparam
@@ -292,6 +337,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   struct script_infos *script_infos = lexic->script_infos;
   char *hostname;
   GString *url = NULL;
+  char *probe_url = NULL;
   CURL *handle = NULL;
   int handle_id = get_int_var_by_name (lexic, "handle", -1);
   int timeout = get_int_var_by_name (lexic, "timeout", 0);
@@ -362,6 +408,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
       snprintf (buf, sizeof (buf), ":%d", port);
       g_string_append (url, buf);
     }
+  probe_url = g_strdup (url->str);
   g_string_append (url, item);
 
   g_message ("%s: URL: %s", __func__, url->str);
@@ -369,6 +416,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   if (curl_easy_setopt (handle, CURLOPT_URL, url->str) != CURLE_OK)
     {
       g_warning ("Not possible to set the URL");
+      g_free (probe_url);
       if (close_handle (handle_id))
         g_warning ("%s: Handle %d already closed", __func__, handle_id);
       return NULL;
@@ -387,6 +435,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
         {
           g_warning ("%s: Failed to set CA certificate: %s", __func__,
                      curl_easy_strerror (ret));
+          g_free (probe_url);
           if (close_handle (handle_id))
             g_warning ("%s: Handle %d already closed", __func__, handle_id);
 
@@ -463,15 +512,35 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   ret = CURLE_OK;
   if ((ret = curl_easy_perform (handle)) != CURLE_OK)
     {
-      g_warning ("%s: Error sending request: %s", __func__,
-                 curl_easy_strerror (ret));
+      char *err_msg = NULL;
+      if (ret == CURLE_HTTP2 || ret == CURLE_HTTP2_STREAM
+          || ret == CURLE_RECV_ERROR || ret == CURLE_GOT_NOTHING
+          || ret == CURLE_UNSUPPORTED_PROTOCOL
+          || ret == CURLE_WEIRD_SERVER_REPLY)
+        err_msg = g_strdup_printf (
+          "Error sending request: %s (server HTTP version: %s)",
+          curl_easy_strerror (ret), check_server_http_version (probe_url));
+      else
+        g_warning ("%s: Error sending request: %s", __func__,
+                   curl_easy_strerror (ret));
+      g_free (probe_url);
       if (close_handle (handle_id))
         g_warning ("%s: Handle %d already closed", __func__, handle_id);
 
       g_free (response.ptr);
-      return NULL;
+      g_free (header_data.ptr);
+      if (err_msg == NULL)
+        return NULL;
+
+      // Return the error, including the server's HTTP version, to the script.
+      g_warning ("%s: %s", __func__, err_msg);
+      retc = alloc_typed_cell (CONST_DATA);
+      retc->size = strlen (err_msg);
+      retc->x.str_val = err_msg;
+      return retc;
     }
 
+  g_free (probe_url);
   size_t total_len = header_data.len + response.len;
   char *complete_resp = g_malloc0 (sizeof (char) * total_len);
   //  GString *complete_resp = g_string_new (header_data.ptr);
