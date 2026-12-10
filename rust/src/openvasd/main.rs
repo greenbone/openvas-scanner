@@ -16,7 +16,7 @@ mod notus;
 mod scans;
 mod vts;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use api::Authentication;
@@ -24,14 +24,21 @@ use config::Config;
 use database::sqlite;
 use scannerlib::utils::version::show_version;
 
-use crate::{api::ApiConfig, database::sqlite::DbGuard};
+use crate::{
+    api::{ApiConfig, ShutdownHandler},
+    database::sqlite::DbGuard,
+};
 
 /// Initializes all dependencies required to serve the API.
 pub async fn init_api(config: Config) -> Result<ApiConfig> {
+    // Has to be started before everything else to be able to catch the schedulers first tick
+    let shutdown_handler = ShutdownHandler::setup(Duration::from_secs(30))
+        .context("failed to setup the shutdown handler")?;
+
     let notus = notus::init(&config);
     let pool = sqlite::init(&config).await?;
     let (sender, feed) = vts::init(pool.clone(), &config).await;
-    let scanner = scans::init(pool.clone(), &config, sender).await?;
+    let scanner = scans::init(pool.clone(), &config, sender, shutdown_handler.clone()).await?;
     let image_scanner =
         container_image_scanner::init(notus.clone(), config.container_image_scanner.clone())
             .await?;
@@ -80,6 +87,7 @@ pub async fn init_api(config: Config) -> Result<ApiConfig> {
         image_scanner,
         notus,
         enable_additional_routes: config.endpoints.enable_get_scans,
+        shutdown_handler,
         _guard: guard,
     })
 }
