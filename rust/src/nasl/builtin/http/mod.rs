@@ -330,7 +330,7 @@ impl NaslHttp2 {
         while let Some(chunk) = body.data().await {
             let chunk = chunk.map_err(HttpError::from)?;
 
-            resp.extend_from_slice(&chunk.to_vec());
+            resp.extend_from_slice(&chunk);
             // Let the server send more data.
             let _ = flow_control.release_capacity(chunk.len());
         }
