@@ -569,7 +569,9 @@ script_get_preference_file_content (lex_ctxt *lexic)
 
   retc = alloc_typed_cell (CONST_DATA);
   retc->size = contentsize;
-  retc->x.str_val = content;
+  retc->x.str_val = g_malloc (contentsize + 1);
+  memcpy (retc->x.str_val, content, contentsize);
+  retc->x.str_val[contentsize] = '\0';
 
   return retc;
 }
