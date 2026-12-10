@@ -837,9 +837,9 @@ get_tcp_options (char *options, struct tcp_options *tcp_all_options,
               return;
             }
           len = *(opt_kind + 1);
-          if (opt_kind + len > opt_end)
+          if (len < 2 || opt_kind + len > opt_end)
             {
-              g_debug ("%s: buffer over read", __func__);
+              g_debug ("%s: invalid SACK option length", __func__);
               return;
             }
           opt_kind += len;
