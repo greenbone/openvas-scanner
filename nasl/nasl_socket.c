@@ -677,7 +677,7 @@ nasl_socket_get_cert (lex_ctxt *lexic)
 {
   int soc, cert_len = 0;
   tree_cell *retc;
-  void *cert;
+  void *cert = NULL;
 
   soc = get_int_var_by_name (lexic, "socket", -1);
   if (soc < 0)
@@ -700,7 +700,7 @@ nasl_socket_get_ssl_session_id (lex_ctxt *lexic)
   int soc;
   size_t sid_len = 0;
   tree_cell *retc;
-  void *sid;
+  void *sid = NULL;
 
   soc = get_int_var_by_name (lexic, "socket", -1);
   if (soc < 0)
