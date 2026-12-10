@@ -1764,7 +1764,7 @@ crypt_data (lex_ctxt *lexic, int cipher, int mode, int flags)
       return NULL;
     }
 
-  if (flags & NASL_DECRYPT && len <= 0)
+  if (flags & NASL_DECRYPT && (len <= 0 || len > datalen))
     {
       nasl_perror (lexic,
                    "Syntax: crypt_data: Missing or invalid len argument");
