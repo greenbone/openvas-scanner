@@ -129,6 +129,20 @@ async fn post_scans(
         }
     }
 
+    let creds = scan.target.credentials.clone();
+    tokio::task::spawn_blocking(move || {
+        creds.iter().try_for_each(|c| {
+            if c.service == models::Service::Generic {
+                return Err(
+                    "generic credentials are only supported for container-image scans".to_string(),
+                );
+            }
+            c.validate()
+        })
+    })
+    .await?
+    .map_err(ApiError::InvalidCredentials)?;
+
     // generate a random scan id if none was given
     if scan.scan_id.is_empty() {
         scan.scan_id = uuid::Uuid::new_v4().into();
