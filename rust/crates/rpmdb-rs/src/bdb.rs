@@ -6,7 +6,7 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{DBI, errors::RpmdbError};
+use crate::{DBI, entry::HEADER_MAX_BYTES, errors::RpmdbError};
 
 const VALID_PAGE_SIZES: [u32; 8] = [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
 
@@ -76,10 +76,16 @@ impl Bdb {
 
     fn hash_page_value_content(&mut self, entry: HashOffPageEntry) -> Result<Vec<u8>, RpmdbError> {
         let page_size = self.hash_metadata.generic.page_size as usize;
+        let max_pages = self.hash_metadata.generic.last_page_no as usize + 1;
 
         let mut hash_value = Vec::new();
         let mut current_page_no = entry.page_no as usize;
+        let mut visited = 0;
         while current_page_no != 0 {
+            visited += 1;
+            if visited > max_pages {
+                return Err(RpmdbError::ParseBdbFile("pagination overflow".into()));
+            }
             self.file
                 .seek(SeekFrom::Start((page_size * current_page_no) as u64))?;
             let mut current_page_buffer = vec![0; page_size];
@@ -87,14 +93,27 @@ impl Bdb {
 
             let current_page: HashPage = bincode::deserialize(&current_page_buffer)?;
             if current_page.page_type != (PageType::Overflow as u8) {
-                continue;
+                let msg = format!(
+                    "unexpected page type {} in overflow chain",
+                    current_page.page_type
+                );
+                return Err(RpmdbError::ParseBdbFile(msg));
             }
             let hash_value_bytes = if current_page.next_page_no == 0 {
-                &current_page_buffer
-                    [PAGE_HEADER_SIZE..PAGE_HEADER_SIZE + current_page.free_area_offset as usize]
+                current_page_buffer
+                    .get(
+                        PAGE_HEADER_SIZE..PAGE_HEADER_SIZE + current_page.free_area_offset as usize,
+                    )
+                    .ok_or_else(|| {
+                        RpmdbError::ParseBdbFile("free_area_offset out of bounds".into())
+                    })?
             } else {
                 &current_page_buffer[PAGE_HEADER_SIZE..]
             };
+
+            if hash_value.len() + hash_value_bytes.len() > HEADER_MAX_BYTES {
+                return Err(RpmdbError::ParseBdbFile("hash value too large".into()));
+            }
 
             hash_value.extend(hash_value_bytes);
 

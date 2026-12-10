@@ -1862,6 +1862,8 @@ forge_icmp_v6_packet (lex_ctxt *lexic)
             pkt =
               g_realloc (pkt, ip6_sz + sizeof (struct nd_router_solicit) + len);
             p = (char *) (pkt + ip6_sz);
+            // Update the icmp pointer as the memory was potentionally moved
+            icmp = (struct icmp6_hdr *) p;
             // Update ip6_icmp because it gets used again below
             ip6_icmp = (struct ip6_hdr *) pkt;
             routersolicit = (struct nd_router_solicit *) p;
@@ -1878,6 +1880,8 @@ forge_icmp_v6_packet (lex_ctxt *lexic)
             pkt =
               g_realloc (pkt, ip6_sz + sizeof (struct nd_router_advert) + len);
             p = (char *) (pkt + ip6_sz);
+            // Update the icmp pointer as the memory was potentionally moved
+            icmp = (struct icmp6_hdr *) p;
             // Update ip6_icmp because it gets used again below
             ip6_icmp = (struct ip6_hdr *) pkt;
             // Let routeradvert point to routeradvert location in pkt
@@ -1906,6 +1910,8 @@ forge_icmp_v6_packet (lex_ctxt *lexic)
                                     + len);
             // Let p point to the start of nd_neighbor_solicit
             p = (char *) (pkt + ip6_sz);
+            // Update the icmp pointer as the memory was potentionally moved
+            icmp = (struct icmp6_hdr *) p;
             // Update ip6_icmp because it gets used again below
             ip6_icmp = (struct ip6_hdr *) pkt;
             // Fill in user date if provided
@@ -1934,6 +1940,8 @@ forge_icmp_v6_packet (lex_ctxt *lexic)
             // Update ip6_icmp because it gets used again below
             ip6_icmp = (struct ip6_hdr *) pkt;
             p = (char *) (pkt + 40);
+            // Update the icmp pointer as the memory was potentionally moved
+            icmp = (struct icmp6_hdr *) p;
             neighboradvert = (struct nd_neighbor_advert *) p;
             // Set icmp6 header members
             ((struct icmp6_hdr *) neighboradvert)->icmp6_type =

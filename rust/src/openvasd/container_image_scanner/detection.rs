@@ -45,6 +45,8 @@ impl From<LocatorError> for OperatingSystemDetectionError {
 }
 
 pub const OS_FILES: &[&str] = &["etc/os-release", "usr/lib/os-release"];
+/// Largest os-release the extractor accepts; real ones are well below 1 KiB.
+pub const OS_FILE_MAX_SIZE: u64 = 64 * 1024;
 
 pub async fn operating_system(
     locator: &FileSystemLocator,
