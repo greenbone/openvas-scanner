@@ -351,7 +351,7 @@ inc: INCLUDE '(' string ')'
               ref_cell ($$);
               g_free ($3);
             }
-          else if (init_nasl_ctx (&subctx, (const  char *)tmp, $3) >= 0)
+          else if (init_nasl_ctx (&subctx, (const  char *)tmp, $3) == 0)
             {
               if (!naslparse (&subctx, err_c))
                 {
@@ -877,7 +877,7 @@ verify:
       char *check = file_checksum (full_name, checksum_algorithm);
 
       snprintf (key_path, sizeof (key_path), "signaturecheck:%s", filename);
-      ret = strcmp (check, checksum);
+      ret = (check == NULL || strcmp (check, checksum) != 0) ? -1 : 0;
       if (ret)
         {
           kb_del_items (pc->kb, key_path);
