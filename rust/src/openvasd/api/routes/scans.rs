@@ -1,7 +1,7 @@
 //! `/scans` routes.
 #![allow(clippy::result_large_err)]
 
-use std::{collections::HashSet, num::ParseIntError, sync::Arc};
+use std::{num::ParseIntError, sync::Arc};
 
 use axum::{
     Extension, Json, Router,
@@ -11,6 +11,7 @@ use axum::{
     routing::{delete, get, head, post},
 };
 use serde::Deserialize;
+use tracing::warn;
 
 use crate::api::{
     Authentication,
@@ -104,10 +105,15 @@ async fn post_scans(
 ) -> Result<impl IntoResponse, ApiError> {
     let mut scan = scan?;
 
-    if let Some(dup) = get_duplicate_credential_service(&scan.target.credentials) {
-        return Err(ApiError::DuplicateCredentials(dup));
+    if let Some(dup) = get_duplicate_credential_service_without_hosts(&scan.target.credentials) {
+        for s in models::Service::iter() {
+            if dup.iter().filter(|&x| x == s).count() > 1 {
+                warn!(
+                    "Too many default credentials for {s} without hosts. Only the first one is set as default. Other ones are ignored"
+                );
+            }
+        }
     }
-
     // generate a random scan id if none was given
     if scan.scan_id.is_empty() {
         scan.scan_id = uuid::Uuid::new_v4().into();
@@ -304,18 +310,24 @@ async fn get_scans_id_status(
 ) -> Result<impl IntoResponse, ApiError> {
     Ok(Json(scanner.get_scan_status(&client_id, &scan_id).await?))
 }
-
-/// Finds and returns duplicate credentials for a single service.
-pub(super) fn get_duplicate_credential_service(
+/// Only one credential without hosts per service is allowed,
+/// the one that will be used as default credential for that service.
+pub(super) fn get_duplicate_credential_service_without_hosts(
     credentials: &[models::Credential],
-) -> Option<models::Service> {
-    let mut map: HashSet<_> = HashSet::default();
+) -> Option<Vec<models::Service>> {
+    let mut s_vec: Vec<models::Service> = vec![];
     for c in credentials.iter() {
-        if !map.insert(c.service.to_string()) {
-            return Some(c.service.clone());
+        if c.hosts.is_some() {
+            continue;
         }
+        s_vec.push(c.service.clone());
     }
-    None
+
+    if s_vec.is_empty() {
+        return None;
+    }
+
+    Some(s_vec)
 }
 
 /// Parses a string either containing either a single number or into an inclusive numerical range.
