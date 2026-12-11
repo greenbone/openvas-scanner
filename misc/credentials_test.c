@@ -426,6 +426,92 @@ Ensure (credentials, ip_match_selects_best_target_of_a_credential)
   g_slist_free (targets);
 }
 
+static void
+set_default_prefs (void)
+{
+  prefs_set (OID_SSH_AUTH_USER, "ssh-default");
+  prefs_set (OID_SMB_AUTH_USER, "smb-default");
+}
+
+static void
+assert_selected (struct scan_globals *globals, const char *host,
+                 const char *ssh_user, const char *smb_user)
+{
+  set_default_prefs ();
+  override_host_credentials (globals, host);
+  assert_string_equal (prefs_get (OID_SSH_AUTH_USER), ssh_user);
+  assert_string_equal (prefs_get (OID_SMB_AUTH_USER), smb_user);
+}
+
+Ensure (credentials, whole_feature_selects_best_credential_per_host_and_service)
+{
+  const char *json =
+    "["
+    "{\"service\":\"ssh\",\"hosts\":[\"10.0.0.0/24\"],"
+    " \"up\":{\"username\":\"ssh-net\",\"password\":\"p\"}},"
+    "{\"service\":\"ssh\",\"hosts\":[\"10.0.0.1-10.0.0.50\"],"
+    " \"up\":{\"username\":\"ssh-range\",\"password\":\"p\"}},"
+    "{\"service\":\"ssh\",\"hosts\":[\"10.0.0.0/28\"],"
+    " \"up\":{\"username\":\"ssh-small\",\"password\":\"p\"}},"
+    "{\"service\":\"ssh\",\"hosts\":[\"10.0.0.7\"],"
+    " \"up\":{\"username\":\"ssh-exact\",\"password\":\"p\"}},"
+    "{\"service\":\"ssh\",\"hosts\":[\"2001:db8::/64\"],"
+    " \"up\":{\"username\":\"ssh-v6\",\"password\":\"p\"}},"
+    "{\"service\":\"ssh\","
+    " \"up\":{\"username\":\"ssh-no-hosts\",\"password\":\"p\"}},"
+    "{\"service\":\"smb\",\"hosts\":[\"10.0.0.0/24\",\"10.0.1.1-20\"],"
+    " \"up\":{\"username\":\"smb-net\",\"password\":\"p\"}},"
+    "{\"service\":\"smb\",\"hosts\":[\"10.0.0.200\"],"
+    " \"up\":{\"username\":\"smb-exact\",\"password\":\"p\"}}"
+    "]";
+  struct scan_globals *globals = g_malloc0 (sizeof (struct scan_globals));
+  char *err = NULL;
+
+  assert_equal (process_credentials_json (json, &globals, &err), 0);
+  assert_that (err, is_null);
+  /* the credential without hosts is dropped */
+  assert_equal (g_slist_length (globals->credentials), 7);
+
+  /* exact IP beats the CIDR and the range containing it */
+  assert_selected (globals, "10.0.0.7", "ssh-exact", "smb-net");
+  /* /28 has 14 hosts, fewer than the range with 50 */
+  assert_selected (globals, "10.0.0.5", "ssh-small", "smb-net");
+  /* range with 50 hosts is more specific than the /24 */
+  assert_selected (globals, "10.0.0.30", "ssh-range", "smb-net");
+  /* only the /24 contains it; the exact SMB credential wins for .200 */
+  assert_selected (globals, "10.0.0.200", "ssh-net", "smb-exact");
+  /* short range of the SMB credential */
+  assert_selected (globals, "10.0.1.15", "ssh-default", "smb-net");
+  /* IPv6 only matches the SSH credential */
+  assert_selected (globals, "2001:db8::1", "ssh-v6", "smb-default");
+  /* no match keeps the defaults */
+  assert_selected (globals, "192.168.1.1", "ssh-default", "smb-default");
+
+  destroy_credentials (&globals->credentials);
+  g_free (globals);
+}
+
+Ensure (credentials, whole_feature_reports_invalid_hosts)
+{
+  const char *json =
+    "[{\"service\":\"ssh\",\"hosts\":[\"10.0.0.1\",\"not a host!\"],"
+    " \"up\":{\"username\":\"u\",\"password\":\"p\"}}]";
+  struct scan_globals *globals = g_malloc0 (sizeof (struct scan_globals));
+  char *err = NULL;
+
+  assert_equal (process_credentials_json (json, &globals, &err), -1);
+  assert_that (err, is_non_null);
+  g_free (err);
+
+  err = NULL;
+  assert_equal (process_credentials_json ("not json", &globals, &err), -1);
+  assert_that (err, is_non_null);
+  g_free (err);
+
+  destroy_credentials (&globals->credentials);
+  g_free (globals);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -460,6 +546,11 @@ main (int argc, char **argv)
   add_test_with_context (suite, credentials,
                          ip_match_selects_best_target_of_a_credential);
   add_test_with_context (suite, credentials, ip_match_range_vs_cidr);
+  add_test_with_context (
+    suite, credentials,
+    whole_feature_selects_best_credential_per_host_and_service);
+  add_test_with_context (suite, credentials,
+                         whole_feature_reports_invalid_hosts);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());
