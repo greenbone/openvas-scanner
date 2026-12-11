@@ -723,6 +723,7 @@ check_description_block_xref (lex_ctxt *lexic, tree_cell *st)
   switch (st->type)
     {
     case CONST_STR:
+    case CONST_DATA:
       if (g_strrstr (st->x.str_val, ", ") != NULL)
         {
           g_message ("%s: An error in script_xrefs function was found. "
