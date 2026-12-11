@@ -722,8 +722,8 @@ check_description_block_xref (lex_ctxt *lexic, tree_cell *st)
 
   switch (st->type)
     {
-    case CONST_STR:
     case CONST_DATA:
+    case CONST_STR:
       if (g_strrstr (st->x.str_val, ", ") != NULL)
         {
           g_message ("%s: An error in script_xrefs function was found. "
@@ -743,6 +743,34 @@ check_description_block_xref (lex_ctxt *lexic, tree_cell *st)
 }
 
 /**
+ * @brief Sanity check of name/values in single quotation instead of doble
+ * quotation
+ */
+static tree_cell *
+check_description_for_single_quotation (lex_ctxt *lexic, tree_cell *st)
+{
+  int i;
+  tree_cell *ret = FAKE_CELL;
+
+  switch (st->type)
+    {
+    case CONST_DATA:
+      g_message ("%s: Usage of single quotation for argument name or value in "
+                 "description block functions will be deprecated.",
+                 nasl_get_filename (st->x.str_val));
+      /* fallthrough */
+    default:
+      for (i = 0; i < 4; i++)
+        if (st->link[i] != NULL && st->link[i] != FAKE_CELL)
+          if ((ret =
+                 check_description_for_single_quotation (lexic, st->link[i]))
+              == NULL)
+            return NULL;
+    }
+  return ret;
+}
+
+/**
  * @brief Sanity check of the description block
  * @return FAKE_CELL if success, NULL otherwise.
  */
@@ -753,10 +781,12 @@ check_description_block (lex_ctxt *lexic, tree_cell *st)
   tree_cell *ret = FAKE_CELL;
 
   if (st->type == NODE_FUN_CALL)
-    if (!g_strcmp0 (st->x.str_val, "script_xref"))
-      if ((ret = check_description_block_xref (lexic, st)) == NULL)
-        return NULL;
-
+    {
+      check_description_for_single_quotation (lexic, st);
+      if (!g_strcmp0 (st->x.str_val, "script_xref"))
+        if ((ret = check_description_block_xref (lexic, st)) == NULL)
+          return NULL;
+    }
   for (i = 0; i < 4; i++)
     if (st->link[i] != NULL && st->link[i] != FAKE_CELL)
       if ((ret = check_description_block (lexic, st->link[i])) == NULL)
