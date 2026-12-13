@@ -16,6 +16,8 @@ use crate::nasl::prelude::*;
 pub enum SysError {
     #[error("Failed to spawn process. {0}")]
     SpawnProcess(io::Error),
+    #[error("Process output is not valid UTF-8. {0}")]
+    InvalidProcessOutput(std::string::FromUtf8Error),
     #[error("Unable to read file. {0}")]
     ReadFile(io::Error),
     #[error("Unable to read file metadata. {0}")]
@@ -65,7 +67,7 @@ async fn pread(cmd: &str, cd: Option<bool>, argv: Vec<String>) -> Result<String,
     }
 
     let out = real_cmd.output().await.map_err(SysError::SpawnProcess)?;
-    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stdout = String::from_utf8(out.stdout).map_err(SysError::InvalidProcessOutput)?;
     Ok(stdout)
 }
 
