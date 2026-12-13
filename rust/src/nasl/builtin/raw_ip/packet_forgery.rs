@@ -140,7 +140,10 @@ impl<'a> FromNaslValue<'a> for Ipv6Packet<'a> {
 fn get_payload_from_packet(val: &NaslValue) -> Result<Vec<u8>, FnError> {
     // It expects an Ipv4 or Ipv6 packet. Before to get a packet to the right
     // version, we need to know the version. So, we extract this from the header.
-    let first_4bits = (<&[u8]>::from_nasl_value(val)?[0] & 0b11110000) >> 4;
+    let &first_byte = <&[u8]>::from_nasl_value(val)?
+        .first()
+        .ok_or_else(|| ArgumentError::WrongArgument("Expected a non-empty packet.".to_string()))?;
+    let first_4bits = first_byte >> 4;
     match first_4bits {
         4 => {
             let ip: Ipv4Packet = Ipv4Packet::from_nasl_value(val)?;
