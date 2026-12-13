@@ -54,6 +54,16 @@
  */
 #define G_LOG_DOMAIN "lib  misc"
 
+static gboolean
+select_fd_valid (int fd)
+{
+  if (fd >= 0 && fd < FD_SETSIZE)
+    return TRUE;
+
+  errno = EBADF;
+  return FALSE;
+}
+
 /*----------------------------------------------------------------*
  * Low-level connection management                                *
  *----------------------------------------------------------------*/
@@ -676,6 +686,11 @@ open_SSL_connection (openvas_connection *fp, const char *cert, const char *key,
           return -1;
         }
 
+      if (!select_fd_valid (fp->fd))
+        {
+          fp->last_err = errno;
+          return -1;
+        }
       FD_ZERO (&fdr);
       FD_SET (fp->fd, &fdr);
       FD_ZERO (&fdw);
@@ -776,6 +791,11 @@ socket_ssl_do_handshake (int fd)
           g_debug ("* Received alert '%d': %s.\n", last_alert,
                    gnutls_alert_get_name (last_alert));
           return err;
+        }
+      if (!select_fd_valid (fp->fd))
+        {
+          fp->last_err = errno;
+          return -1;
         }
       FD_ZERO (&fdr);
       FD_SET (fp->fd, &fdr);
@@ -1251,12 +1271,13 @@ read_stream_connection_unbuffered (int fd, void *buf0, int min_len, int max_len)
   else
     {
       trp = OPENVAS_ENCAPS_IP;
-      if (fd < 0 || fd > 1024)
-        {
-          errno = EBADF;
-          return -1;
-        }
       realfd = fd;
+    }
+  if (!select_fd_valid (realfd))
+    {
+      if (fp != NULL)
+        fp->last_err = errno;
+      return -1;
     }
 
 #ifndef INCR_TIMEOUT
@@ -1532,6 +1553,12 @@ write_stream_connection4 (int fd, void *buf0, int n, int i_opt)
               break;
             }
 
+          if (!select_fd_valid (fp->fd))
+            {
+              fp->last_err = errno;
+              break;
+            }
+
           if (fp->timeout >= 0)
             tv.tv_sec = fp->timeout;
           else
@@ -1598,6 +1625,8 @@ nsend (int fd, void *data, int length, int i_opt)
         return write_stream_connection4 (fd, data, length, i_opt);
     }
   /* Trying OS's send() */
+  if (!select_fd_valid (fd))
+    return -1;
   block_socket (fd); /* ??? */
   do
     {
@@ -1839,6 +1868,12 @@ open_socket (struct sockaddr *paddr, int type, int protocol, int timeout,
         {
         case EINPROGRESS:
         case EAGAIN:
+          if (!select_fd_valid (soc))
+            {
+              socket_close (soc);
+              errno = EBADF;
+              return -1;
+            }
           FD_ZERO (&fd_w);
           FD_SET (soc, &fd_w);
           to.tv_sec = timeout;
@@ -2085,6 +2120,9 @@ recv_line (int soc, char *buf, size_t bufsiz)
   else
     {
       fd_set rd;
+
+      if (!select_fd_valid (soc))
+        return -1;
 
       do
         {
