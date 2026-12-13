@@ -481,7 +481,7 @@ impl Ssh {
             let status = session.userauth_keyboard_interactive(None, None)?;
             match status {
                 AuthStatus::Info => {
-                    session.userauth_keyboard_interactive_info().unwrap();
+                    session.userauth_keyboard_interactive_info()?;
                     continue;
                 }
                 AuthStatus::Success => break,
