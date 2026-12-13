@@ -110,7 +110,7 @@ pub fn prepare_tls_client(
             rustls::pki_types::pem::ReadIter::new(&mut reader).map(|res| res.unwrap()),
         );
 
-        ClientConfig::builder().with_root_certificates(root_store)
+        config.with_root_certificates(root_store)
     };
 
     let mut config = if !cert_path.is_empty() && !key_path.is_empty() {
