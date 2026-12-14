@@ -317,7 +317,7 @@ pub(super) fn get_duplicate_credential_service_without_hosts(
 ) -> Option<Vec<models::Service>> {
     let mut s_vec: Vec<models::Service> = vec![];
     for c in credentials.iter() {
-        if c.hosts.is_some() {
+        if c.hosts.clone().is_some_and(|x| !x.is_empty()) {
             continue;
         }
         s_vec.push(c.service.clone());
