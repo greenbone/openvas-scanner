@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use container_image_scanner::{
     ExternalError,
@@ -9,7 +9,7 @@ use container_image_scanner::{
 use futures::StreamExt;
 use tokio::{
     sync::{Mutex, RwLock},
-    task::JoinSet,
+    task::{Id, JoinSet},
     time,
 };
 use tracing::{debug, instrument, warn};
@@ -240,11 +240,24 @@ impl Scheduler {
         }
 
         let scan_pool = pool.clone();
-        let running_scans = Self::scan_images(config, crypter, scan_pool, products).await;
+        let (mut running_scans, image_ids) =
+            Self::scan_images(config, crypter, scan_pool, products).await;
         drop(guard);
 
         // wait for all jobs to be completed
-        running_scans.join_all().await;
+        // join_next instead of join_all prevents one panic from canceling all others and
+        // spreading upstream
+        while let Some(res) = running_scans.join_next().await {
+            if let Err(error) = res {
+                match image_ids.get(&error.id()) {
+                    Some(id) => {
+                        tracing::warn!(%error, scan_id = id.id(), image = id.image(), "Image scan aborted unexpectedly");
+                        image_failed(&pool, id).await;
+                    }
+                    None => tracing::warn!(%error, "Image scan aborted unexpectedly; unknown task"),
+                }
+            }
+        }
 
         // This is atomic and doesn't need to be in the lock
         if let Err(error) = DBScan::new(&pool, models::Phase::Succeeded).exec().await {
@@ -303,8 +316,9 @@ impl Scheduler {
         crypter: Arc<Crypter>,
         pool: DataBase,
         products: Arc<RwLock<Notus>>,
-    ) -> JoinSet<()> {
+    ) -> (JoinSet<()>, HashMap<Id, ImageID>) {
         let mut js = JoinSet::new();
+        let mut ids = HashMap::new();
 
         let scans = match DBImages::new(
             &pool,
@@ -320,7 +334,7 @@ impl Scheduler {
             Ok(x) => x,
             Err(error) => {
                 tracing::warn!(%error, "Unable to set images to running.");
-                return js;
+                return (js, ids);
             }
         };
 
@@ -328,11 +342,13 @@ impl Scheduler {
             let pool = pool.clone();
             let config = config.clone();
             let products = products.clone();
-            js.spawn(async move {
-                Self::scan_image(config, pool.clone(), products, &id, credentials).await;
+            let image_id = id.clone();
+            let handle = js.spawn(async move {
+                Self::scan_image(config, pool.clone(), products, &image_id, credentials).await;
             });
+            ids.insert(handle.id(), id);
         }
-        js
+        (js, ids)
     }
 
     pub async fn run(self) {

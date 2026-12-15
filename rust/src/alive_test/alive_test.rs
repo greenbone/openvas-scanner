@@ -47,6 +47,8 @@ const MIN_ALLOWED_PACKET_LEN: usize = 16;
 const L2_FRAME_OFFSET: usize = 16;
 const BITS_PER_WORD_IP_HEADER_LEN_INCREMENT: usize = 32;
 const BITS_PER_BYTE: usize = 8;
+/// Minimum IPv4 header length in bytes (IHL = 5)
+const MIN_IPV4_HEADER_LEN: usize = 20;
 
 struct AliveTestCtlStop;
 
@@ -105,13 +107,17 @@ fn process_ipv4_packet(packet: &[u8]) -> Result<Option<AliveHostInfo>, AliveTest
     // Then, the header length in bytes is = hl * 32 bits per words / 8bits per byte;
     let header_len =
         pkt.get_header_length() as usize * BITS_PER_WORD_IP_HEADER_LEN_INCREMENT / BITS_PER_BYTE;
-    let l2_and_ip_header = header_len + L2_FRAME_OFFSET;
+    // The IP header length is an untrusted input, check against the minimal IPv4 header length
+    if header_len < MIN_IPV4_HEADER_LEN {
+        return Err(AliveTestError::WrongPacketLength);
+    }
+    let payload = packet
+        .get(L2_FRAME_OFFSET + header_len..)
+        .ok_or(AliveTestError::WrongPacketLength)?;
     if pkt.get_next_level_protocol() == IpNextHeaderProtocols::Icmp {
-        let icmp_pkt = IcmpPacket::new(&packet[l2_and_ip_header..]).ok_or_else(|| {
-            AliveTestError::CreateIcmpPacketFromWrongBufferSize(
-                packet[l2_and_ip_header..].len() as i64
-            )
-        })?;
+        let icmp_pkt = IcmpPacket::new(payload).ok_or(
+            AliveTestError::CreateIcmpPacketFromWrongBufferSize(payload.len() as i64),
+        )?;
         if icmp_pkt.get_icmp_type() == IcmpTypes::EchoReply
             && pkt.get_next_level_protocol() == IpNextHeaderProtocols::Icmp
         {
@@ -122,11 +128,9 @@ fn process_ipv4_packet(packet: &[u8]) -> Result<Option<AliveHostInfo>, AliveTest
         }
     }
     if pkt.get_next_level_protocol() == IpNextHeaderProtocols::Tcp {
-        let tcp_packet = TcpPacket::new(&packet[l2_and_ip_header..]).ok_or_else(|| {
-            AliveTestError::CreateTcpPacketFromWrongBufferSize(
-                packet[l2_and_ip_header..].len() as i64
-            )
-        })?;
+        let tcp_packet = TcpPacket::new(payload).ok_or(
+            AliveTestError::CreateTcpPacketFromWrongBufferSize(payload.len() as i64),
+        )?;
         if tcp_packet.get_destination() == FILTER_PORT {
             return Ok(Some(AliveHostInfo {
                 ip: pkt.get_source().to_string(),
@@ -143,9 +147,9 @@ fn process_ipv6_packet(packet: &[u8]) -> Result<Option<AliveHostInfo>, AliveTest
     )?;
     if pkt.get_next_header() == IpNextHeaderProtocols::Icmpv6 {
         let icmp_pkt = Icmpv6Packet::new(&packet[L2_FRAME_OFFSET + FIX_IPV6_HEADER_LENGTH..])
-            .ok_or_else(|| {
-                AliveTestError::CreateIcmpPacketFromWrongBufferSize(packet[..].len() as i64)
-            })?;
+            .ok_or(AliveTestError::CreateIcmpPacketFromWrongBufferSize(
+                packet[..].len() as i64,
+            ))?;
         let make_alive_host_ctl = |pkt: Ipv6Packet<'_>, method| {
             Ok(Some(AliveHostInfo {
                 ip: pkt.get_source().to_string(),
@@ -161,11 +165,9 @@ fn process_ipv6_packet(packet: &[u8]) -> Result<Option<AliveHostInfo>, AliveTest
     }
     if pkt.get_next_header() == IpNextHeaderProtocols::Tcp {
         let tcp_packet = TcpPacket::new(&packet[L2_FRAME_OFFSET + FIX_IPV6_HEADER_LENGTH..])
-            .ok_or_else(|| {
-                AliveTestError::CreateTcpPacketFromWrongBufferSize(
-                    packet[L2_FRAME_OFFSET + FIX_IPV6_HEADER_LENGTH..].len() as i64,
-                )
-            })?;
+            .ok_or(AliveTestError::CreateTcpPacketFromWrongBufferSize(
+                packet[L2_FRAME_OFFSET + FIX_IPV6_HEADER_LENGTH..].len() as i64,
+            ))?;
         if tcp_packet.get_destination() == FILTER_PORT {
             return Ok(Some(AliveHostInfo {
                 ip: pkt.get_source().to_string(),
@@ -455,5 +457,33 @@ impl Scanner {
         capture_handle.await.unwrap().unwrap();
 
         Ok(alive)
+    }
+}
+
+#[cfg(test)]
+mod ipv4_header_len_tests {
+    use super::*;
+
+    /// 16 byte cooked (SLL) header + 24 bytes of IPv4 data = 40 bytes total.
+    fn short_ipv4_frame(ihl: u8, proto: u8) -> Vec<u8> {
+        let mut p = vec![0u8; L2_FRAME_OFFSET + 24];
+        p[14] = 0x08; // ethertype IPv4
+        p[15] = 0x00;
+        p[L2_FRAME_OFFSET] = 0x40 | (ihl & 0x0f); // version 4 + IHL
+        p[L2_FRAME_OFFSET + 9] = proto;
+        p
+    }
+
+    #[test]
+    fn oversized_ihl_is_rejected_without_panic() {
+        // IHL=15 -> offset 16 + 60 = 76 > 40: panicked before the fix
+        for proto in [1u8 /* ICMP */, 6 /* TCP */] {
+            assert!(process_packet(&short_ipv4_frame(15, proto)).is_err());
+        }
+    }
+
+    #[test]
+    fn undersized_ihl_is_rejected() {
+        assert!(process_packet(&short_ipv4_frame(2, 6)).is_err());
     }
 }

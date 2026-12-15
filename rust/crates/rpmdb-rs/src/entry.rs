@@ -16,7 +16,7 @@ const REGION_TAG_COUNT: i32 = mem::size_of::<EntryInfo>() as i32;
 const REGION_TAG_TYPE: u32 = 7;
 
 // ref. https://github.com/rpm-software-management/rpm/blob/rpm-4.14.3-release/lib/header.c#L113
-const HEADER_MAX_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const HEADER_MAX_BYTES: usize = 256 * 1024 * 1024;
 
 const TYPE_SIZES: [i32; 16] = [
     0,  // RPM_NULL_TYPE

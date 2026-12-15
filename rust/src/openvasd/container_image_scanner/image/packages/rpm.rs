@@ -5,6 +5,10 @@ use crate::container_image_scanner::image::extractor::{FileSystemLocator, Locato
 
 pub struct RPMDBSqliteFile;
 
+/// Largest rpm database the extractor accepts. Container images are usually
+/// in the tens of MiB, full workstation installs a few hundred MiB.
+pub(super) const MAX_FILE_SIZE: u64 = 1024 * 1024 * 1024;
+
 impl RPMDBSqliteFile {
     pub(super) const fn wanted_files() -> &'static [&'static str] {
         &[

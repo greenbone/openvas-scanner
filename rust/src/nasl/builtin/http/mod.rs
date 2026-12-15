@@ -210,7 +210,9 @@ impl NaslHttp2 {
         let (h2, connection) = client::handshake(stream).await.map_err(HttpError::from)?;
 
         tokio::spawn(async move {
-            connection.await.unwrap();
+            if let Err(e) = connection.await {
+                tracing::debug!(%e, "h2 connection closed");
+            }
         });
 
         let mut h2 = h2.ready().await.map_err(HttpError::from)?;
@@ -229,9 +231,9 @@ impl NaslHttp2 {
 
         // Send the request. The second tuple item allows the caller
         // to stream a request body.
-        let (response, mut send_stream) = h2.send_request(request, false).unwrap();
-        send_stream.send_data(data.into(), true).unwrap();
-        let (head, mut body) = response.await.expect("some response").into_parts();
+        let (response, mut send_stream) = h2.send_request(request, false)?;
+        send_stream.send_data(data.into(), true)?;
+        let (head, mut body) = response.await?.into_parts();
 
         // The `flow_control` handle allows the caller to manage
         // flow control.

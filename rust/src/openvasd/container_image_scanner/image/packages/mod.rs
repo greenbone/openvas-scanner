@@ -7,10 +7,16 @@ mod rpm;
 
 type PackageError = LocatorError;
 
-pub fn package_files() -> impl Iterator<Item = &'static &'static str> {
+/// Package DB paths together with the largest size the extractor accepts for them.
+pub fn package_files() -> impl Iterator<Item = (&'static str, u64)> {
     debian::DPKGStatusFile::wanted_files()
         .iter()
-        .chain(<rpm::RPMDBSqliteFile>::wanted_files())
+        .map(|x| (*x, debian::MAX_FILE_SIZE))
+        .chain(
+            <rpm::RPMDBSqliteFile>::wanted_files()
+                .iter()
+                .map(|x| (*x, rpm::MAX_FILE_SIZE)),
+        )
 }
 
 /// ResolvePackages resolves packages to a Notus compatible string

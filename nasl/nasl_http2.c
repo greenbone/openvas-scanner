@@ -286,14 +286,14 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
 
   unsigned int table_slot;
   for (table_slot = 0; table_slot < MAX_HANDLES; table_slot++)
+    if (handle_table[table_slot] != NULL
+        && handle_table[table_slot]->handle_id == handle_id)
+      break;
+
+  if (table_slot == MAX_HANDLES)
     {
-      if (handle_table[table_slot]->handle_id == handle_id)
-        break;
-      else
-        {
-          g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
-          return NULL;
-        }
+      g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
+      return NULL;
     }
 
   handle = handle_table[table_slot]->handle;
@@ -340,7 +340,7 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   if (curl_easy_setopt (handle, CURLOPT_URL, url->str) != CURLE_OK)
     {
       g_warning ("Not possible to set the URL");
-      curl_easy_cleanup (handle);
+      g_string_free (url, TRUE);
       return NULL;
     }
   g_string_free (url, TRUE);
@@ -358,7 +358,6 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
         {
           g_warning ("%s: Failed to set CA certificate: %s", __func__,
                      curl_easy_strerror (ret));
-          curl_easy_cleanup (handle);
           return NULL;
         }
     }
@@ -427,7 +426,6 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   if ((ret = curl_easy_perform (handle)) != CURLE_OK)
     {
       g_warning ("%s: Error sending request: %d", __func__, ret);
-      curl_easy_cleanup (handle);
       g_free (response.ptr);
       return NULL;
     }
@@ -479,14 +477,14 @@ nasl_http2_get_response_code (lex_ctxt *lexic)
     }
 
   for (table_slot = 0; table_slot < MAX_HANDLES; table_slot++)
+    if (handle_table[table_slot] != NULL
+        && handle_table[table_slot]->handle_id == handle_id)
+      break;
+
+  if (table_slot == MAX_HANDLES)
     {
-      if (handle_table[table_slot]->handle_id == handle_id)
-        break;
-      else
-        {
-          g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
-          return NULL;
-        }
+      g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
+      return NULL;
     }
 
   retc = alloc_typed_cell (CONST_INT);
@@ -529,14 +527,14 @@ nasl_http2_set_custom_header (lex_ctxt *lexic)
     }
 
   for (table_slot = 0; table_slot < MAX_HANDLES; table_slot++)
+    if (handle_table[table_slot] != NULL
+        && handle_table[table_slot]->handle_id == handle_id)
+      break;
+
+  if (table_slot == MAX_HANDLES)
     {
-      if (handle_table[table_slot]->handle_id == handle_id)
-        break;
-      else
-        {
-          g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
-          return NULL;
-        }
+      g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
+      return NULL;
     }
   handle = handle_table[table_slot]->handle;
 
