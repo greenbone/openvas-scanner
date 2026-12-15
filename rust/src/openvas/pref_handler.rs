@@ -353,12 +353,28 @@ where
 
     fn prepare_credentials_for_openvas(&mut self) -> RedisStorageResult<()> {
         let credentials = self.scan_config.target.credentials.clone();
+        // To mark that a default credential was already set for a service.
+        // In case of multiple credentials for the same service, the first one
+        // in the list is set as default.
+        let mut default_ssh_set = false;
+        let mut default_smb_set = false;
+        let mut default_snmp_set = false;
+        let mut default_krb5_set = false;
+        let mut default_esxi_set = false;
 
         let mut credential_preferences: Vec<String> = vec![];
-        for credential in credentials {
-            // TODO: refactor that
+        for credential in credentials.clone() {
+            let host_is_set = credential.hosts.is_some_and(|c| !c.is_empty());
+
             match credential.service {
                 Service::KRB5 => {
+                    // Only the first credential without hosts is set as default.
+                    // Multiple KRB5 candidates are later handed and could override
+                    // the default one.
+                    if host_is_set || default_krb5_set {
+                        continue;
+                    }
+
                     if let Some(port) = credential.port {
                         credential_preferences.push(format!("auth_port_krb5|||{port}"));
                     } else {
@@ -372,14 +388,24 @@ where
                     } = credential.credential_type
                     {
                         credential_preferences
-                            .push(format!("{OID_KRB5_AUTH}:1:entry::|||{username}"));
+                            .push(format!("{OID_KRB5_AUTH}:1:entry:KRB5 login:|||{username}"));
+                        credential_preferences.push(format!(
+                            "{OID_KRB5_AUTH}:2:password:KRB5 password:|||{password}"
+                        ));
                         credential_preferences
-                            .push(format!("{OID_KRB5_AUTH}:2:password::|||{password}"));
-                        credential_preferences.push(format!("{OID_KRB5_AUTH}:3:entry::|||{realm}"));
-                        credential_preferences.push(format!("{OID_KRB5_AUTH}:4:entry::|||{kdc}"));
+                            .push(format!("{OID_KRB5_AUTH}:3:entry:KRB5 realm:|||{realm}"));
+                        credential_preferences
+                            .push(format!("{OID_KRB5_AUTH}:4:entry:KRB5 kdc:|||{kdc}"));
+                        default_krb5_set = true;
                     }
                 }
                 Service::SSH => {
+                    // Only the first credential without hosts is set as default.
+                    // Multiple SSH candidates are later handed and could override
+                    // the default one.
+                    if host_is_set || default_ssh_set {
+                        continue;
+                    }
                     if let Some(port) = credential.port {
                         credential_preferences.push(format!("auth_port_ssh|||{port}"));
                     } else {
@@ -408,6 +434,7 @@ where
                                 p.password
                             ));
                         }
+                        default_ssh_set = true;
                     };
                     if let CredentialType::USK {
                         username,
@@ -436,9 +463,18 @@ where
                                 p.password
                             ));
                         }
+                        default_ssh_set = true;
                     };
                 }
                 Service::SMB => {
+                    // Only the first credential is set as default.
+                    // Multiple SMB candidates are later handed and could override
+                    // the default one.
+
+                    if host_is_set || default_smb_set {
+                        continue;
+                    }
+
                     if let CredentialType::UP {
                         username, password, ..
                     } = credential.credential_type.clone()
@@ -448,9 +484,17 @@ where
                         credential_preferences.push(format!(
                             "{OID_SMB_AUTH}:2:password:SMB password:|||{password}"
                         ));
+                        default_smb_set = true;
                     };
                 }
                 Service::ESXi => {
+                    // Only the first credential is set as default.
+                    // Multiple ESXi candidates are later handed and could override
+                    // the default one.
+                    if host_is_set || default_esxi_set {
+                        continue;
+                    }
+
                     if let CredentialType::UP {
                         username, password, ..
                     } = credential.credential_type.clone()
@@ -461,9 +505,17 @@ where
                         credential_preferences.push(format!(
                             "{OID_ESXI_AUTH}:2:password:ESXi login password:|||{password}"
                         ));
+                        default_esxi_set = true;
                     };
                 }
                 Service::SNMP => {
+                    // Only the first credential is set as default.
+                    // Multiple SNMP candidates are later handed and could override
+                    // the default one.
+                    if host_is_set || default_snmp_set {
+                        continue;
+                    }
+
                     if let CredentialType::SNMP {
                         username,
                         password,
@@ -517,6 +569,7 @@ where
                         credential_preferences.push(format!(
                                         "{OID_SNMP_AUTH}:6:radio:SNMPv3 Privacy Algorithm:|||{privacy_algorithm}"
                                     ));
+                        default_snmp_set = true;
                     }
                 }
                 Service::Generic => {
@@ -524,6 +577,12 @@ where
                     continue;
                 }
             }
+        }
+        if !credentials.is_empty() {
+            credential_preferences.push(format!(
+                "multi-credentials|||{}",
+                serde_json::to_string(&credentials).unwrap()
+            ));
         }
 
         if !credential_preferences.is_empty() {
@@ -725,6 +784,7 @@ mod tests {
             Credential {
                 service: Service::SSH,
                 port: Some(22),
+                hosts: None,
                 credential_type: CredentialType::UP {
                     username: "user".to_string(),
                     password: "pass".to_string(),
@@ -734,6 +794,7 @@ mod tests {
             Credential {
                 service: Service::KRB5,
                 port: None,
+                hosts: None,
                 credential_type: CredentialType::KRB5 {
                     username: "user".to_string(),
                     password: "pass".to_string(),
@@ -753,20 +814,91 @@ mod tests {
 
         assert!(prefh.redis_connector.item_exists(
             "internal/123-456/scanprefs",
-            "1.3.6.1.4.1.25623.1.0.102114:1:entry::|||user"
+            "1.3.6.1.4.1.25623.1.0.102114:1:entry:KRB5 login:|||user"
         ));
         assert!(prefh.redis_connector.item_exists(
             "internal/123-456/scanprefs",
-            "1.3.6.1.4.1.25623.1.0.102114:2:password::|||pass"
+            "1.3.6.1.4.1.25623.1.0.102114:2:password:KRB5 password:|||pass"
         ));
         assert!(prefh.redis_connector.item_exists(
             "internal/123-456/scanprefs",
-            "1.3.6.1.4.1.25623.1.0.102114:3:entry::|||realm"
+            "1.3.6.1.4.1.25623.1.0.102114:3:entry:KRB5 realm:|||realm"
         ));
         assert!(prefh.redis_connector.item_exists(
             "internal/123-456/scanprefs",
-            "1.3.6.1.4.1.25623.1.0.102114:4:entry::|||kdc"
+            "1.3.6.1.4.1.25623.1.0.102114:4:entry:KRB5 kdc:|||kdc"
         ));
+    }
+
+    #[test]
+    fn test_multiple_ssh_credentials_first_is_default_and_all_are_candidates() {
+        let mut scan = scan_config();
+        scan.target.credentials = vec![
+            Credential {
+                service: Service::SSH,
+                port: Some(2222),
+                hosts: Some(vec!["localhost".to_string()]), // does not apply as default, it has a host
+                credential_type: CredentialType::UP {
+                    username: "zero".to_string(),
+                    password: "zero-pass".to_string(),
+                    privilege: None,
+                },
+            },
+            Credential {
+                service: Service::SSH,
+                port: Some(22),
+                hosts: None, // first without hosts
+                credential_type: CredentialType::UP {
+                    username: "first".to_string(),
+                    password: "first-pass".to_string(),
+                    privilege: None,
+                },
+            },
+            Credential {
+                service: Service::SSH,
+                port: Some(22022),
+                hosts: None, // first without hosts
+                credential_type: CredentialType::UP {
+                    username: "second".to_string(),
+                    password: "second-pass".to_string(),
+                    privilege: None,
+                },
+            },
+        ];
+        let expected = format!(
+            "multi-credentials|||{}",
+            serde_json::to_string(&scan.target.credentials).unwrap()
+        );
+        let mut rc = fake_redis();
+        let mut prefh = handler(scan, &mut rc);
+
+        assert!(prefh.prepare_credentials_for_openvas().is_ok());
+        assert!(
+            prefh
+                .redis_connector
+                .item_exists("internal/123-456/scanprefs", &expected)
+        );
+        // Only the first credential is set as default.
+        for preference in [
+            "auth_port_ssh|||22",
+            "1.3.6.1.4.1.25623.1.0.103591:1:entry:SSH login name:|||first",
+        ] {
+            assert!(
+                prefh
+                    .redis_connector
+                    .item_exists("internal/123-456/scanprefs", preference)
+            );
+        }
+        for preference in [
+            "auth_port_ssh|||2222",
+            "1.3.6.1.4.1.25623.1.0.103591:1:entry:SSH login name:|||second",
+        ] {
+            assert!(
+                !prefh
+                    .redis_connector
+                    .item_exists("internal/123-456/scanprefs", preference)
+            );
+        }
     }
 
     #[test]

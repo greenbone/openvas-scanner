@@ -12,6 +12,7 @@
 
 #include "attack.h"
 
+#include "../misc/credentials.h"
 #include "../misc/ipc_openvas.h"
 #include "../misc/kb_cache.h"
 #include "../misc/network.h"        /* for auth_printf */
@@ -565,6 +566,8 @@ attack_host (struct scan_globals *globals, struct in6_addr *ip,
   pid_t parent;
 
   addr6_to_str (ip, ip_str);
+  override_host_credentials (globals, ip_str);
+
   host_kb = args->host_kb;
   host_vhosts = args->host->vhosts;
   globals->host_pid = getpid ();
@@ -1082,7 +1085,7 @@ set_alive_detection_tid (pthread_t tid)
   alive_detection_tid = tid;
 }
 static pthread_t
-get_alive_detection_tid ()
+get_alive_detection_tid (void)
 {
   return alive_detection_tid;
 }
@@ -1114,7 +1117,7 @@ handle_scan_stop_signal ()
 }
 
 static void
-scan_stop_cleanup ()
+scan_stop_cleanup (void)
 {
   kb_t main_kb = NULL;
   char *pid;

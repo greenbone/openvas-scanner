@@ -211,6 +211,7 @@ pub mod tests {
             models::Credential {
                 service: models::Service::Generic,
                 port: None,
+                hosts: None,
                 credential_type: models::CredentialType::UP {
                     username: "user".to_string(),
                     password: "pass".to_string(),
@@ -220,6 +221,7 @@ pub mod tests {
             models::Credential {
                 service: models::Service::Generic,
                 port: None,
+                hosts: None,
                 credential_type: models::CredentialType::UP {
                     username: "foo".to_string(),
                     password: "bar".to_string(),
