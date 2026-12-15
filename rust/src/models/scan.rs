@@ -74,9 +74,12 @@ impl Scan {
             Self::validate_host(h)?;
         }
 
-        // TODO: Add the future host fields in credentials when credential overwrite is merged
-
         for c in self.target.credentials.iter() {
+            if let Some(hosts) = c.hosts.as_ref() {
+                for h in hosts {
+                    Self::validate_host(h)?;
+                }
+            }
             c.validate()?;
         }
 
