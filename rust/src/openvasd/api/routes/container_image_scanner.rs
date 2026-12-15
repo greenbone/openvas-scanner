@@ -530,6 +530,7 @@ mod tests {
 
         let up = |username: &str| Credential {
             service: Service::Generic,
+            hosts: None,
             port: None,
             credential_type: CredentialType::UP {
                 username: username.into(),
@@ -539,6 +540,7 @@ mod tests {
         };
         let krb5 = Credential {
             service: Service::KRB5,
+            hosts: None,
             port: None,
             credential_type: CredentialType::KRB5 {
                 username: "user".into(),

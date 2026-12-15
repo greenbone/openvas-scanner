@@ -104,7 +104,7 @@ async fn post_scans(
     scan: Result<Json<models::Scan>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     let mut scan = scan?;
-   
+
     let creds = scan.target.credentials.clone();
     tokio::task::spawn_blocking(move || {
         creds.iter().try_for_each(|c| {
@@ -573,6 +573,7 @@ mod tests {
         let up = |service: Service, username: &str| Credential {
             service,
             port: None,
+            hosts: None,
             credential_type: CredentialType::UP {
                 username: username.into(),
                 password: "pw".into(),
