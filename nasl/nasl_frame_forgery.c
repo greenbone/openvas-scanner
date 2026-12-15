@@ -92,36 +92,6 @@ prepare_sockaddr_ll (struct sockaddr_ll *soc_addr_ll, int ifindex,
   memcpy (soc_addr_ll->sll_addr, ether_dst_addr, ETHER_ADDR_LEN);
 }
 
-/** @brief Prepare message header to be sent with sendmsg().
- *
- * @param[out] msg The packaged messages to be sent
- * @param[in] soc_addr_ll The sockaddr_ll structure for capturing
- * @param[in] payload The payload, a datalink layer frame with payload
- * @param[in] payload_sz The payload size.
- */
-static void
-prepare_message (u_char *msg, struct sockaddr_ll *soc_addr_ll, u_char *payload,
-                 int payload_sz)
-{
-  struct iovec iov;
-  struct msghdr *message;
-
-  iov.iov_base = payload;
-  iov.iov_len = payload_sz;
-
-  message = g_malloc0 (sizeof (struct msghdr) + payload_sz);
-
-  message->msg_name = soc_addr_ll;
-  message->msg_namelen = sizeof (struct sockaddr_ll);
-  message->msg_iov = &iov;
-  message->msg_iovlen = 1;
-  message->msg_control = 0;
-  message->msg_controllen = 0;
-
-  memcpy (msg, (u_char *) message, sizeof (struct msghdr) + payload_sz);
-  g_free (message);
-}
-
 /** @brief Send a frame and listen to the answer
  *
  * @param[in]frame         The frame to be sent.
@@ -142,7 +112,6 @@ send_frame (const u_char *frame, int frame_sz, int use_pcap, int timeout,
             char *filter, struct in6_addr *ipaddr, u_char **answer)
 {
   int soc;
-  u_char *message;
   int ifindex;
   int bpf = -1;
   int frame_and_payload = 0;
@@ -190,12 +159,12 @@ send_frame (const u_char *frame, int frame_sz, int use_pcap, int timeout,
         }
     }
 
-  // Prepare the message and send it
-  message = g_malloc0 (sizeof (struct msghdr) + frame_sz);
-  prepare_message (message, &soc_addr, (u_char *) frame, frame_sz);
-
-  int b = sendmsg (soc, (struct msghdr *) message, 0);
-  g_free (message);
+  struct iovec iov = {.iov_base = (void *) frame, .iov_len = frame_sz};
+  struct msghdr message = {.msg_name = &soc_addr,
+                           .msg_namelen = sizeof (soc_addr),
+                           .msg_iov = &iov,
+                           .msg_iovlen = 1};
+  int b = sendmsg (soc, &message, 0);
   if (b == -1)
     {
       g_message ("%s: Error sending message: %s", __func__, strerror (errno));
