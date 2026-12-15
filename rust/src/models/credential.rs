@@ -382,46 +382,56 @@ impl Credential {
                     privacy_algorithm,
                 } = &self.credential_type
                 {
-                    if community.is_empty() && username.is_empty() {
+                    // neither v1/v2c nor v3
+                    if community.is_empty() && (username.is_empty() || password.is_empty()) {
                         return Err(
-                            "SNMP credentials must contain a community or a username".into()
-                        );
-                    }
-                    if username.is_empty() && !(password.is_empty() && privacy_password.is_empty())
-                    {
-                        return Err(
-                            "SNMPv3 password or privacy password is set but no username".into()
-                        );
-                    }
-                    if !username.is_empty() && password.is_empty() {
-                        return Err("SNMPv3 credentials must contain a password".into());
-                    }
-
-                    match (privacy_algorithm.as_str(), privacy_password.as_str()) {
-                        ("", "") => (),
-                        ("", _) => {
-                            return Err(
-                                "SNMP privacy password is set but no privacy algorithm".into()
-                            );
-                        }
-                        (_, "") => {
-                            return Err(
-                                "SNMP privacy algorithm is set but no privacy password".into()
-                            );
-                        }
-                        (a, _) if a != "aes" && a != "des" => {
-                            return Err("SNMP privacy algorithm must be 'aes' or 'des'".into());
-                        }
-                        _ => (),
-                    }
-
-                    if auth_algorithm.is_empty() {
-                        return Err(
-                            "SNMP authentication algorithm is missing but must be 'md5' or 'sha1'"
+                            "SNMP credentials must contain at least a community for v1/v2c or a username and password for v3"
                                 .into(),
                         );
-                    } else if auth_algorithm != "md5" && auth_algorithm != "sha1" {
-                        return Err("SNMP authentication algorithm must be 'md5' or 'sha1'".into());
+                    }
+
+                    match (username.as_str(), password.as_str()) {
+                        // v1/v2c
+                        ("", "") => (),
+                        ("", _) => {
+                            return Err("SNMPv3 password is set but no username".into());
+                        }
+                        (_, "") => {
+                            return Err("SNMPv3 username is set but no password".into());
+                        }
+                        // v3
+                        _ => {
+                            if auth_algorithm != "md5" && auth_algorithm != "sha1" {
+                                return Err(
+                                    "SNMPv3 authentication algorithm must be 'md5' or 'sha1'"
+                                        .into(),
+                                );
+                            }
+
+                            match (privacy_algorithm.as_str(), privacy_password.as_str()) {
+                                // v3 authNoPriv
+                                ("", "") => (),
+                                ("", _) => {
+                                    return Err(
+                                        "SNMPv3 privacy password is set but no privacy algorithm"
+                                            .into(),
+                                    );
+                                }
+                                (_, "") => {
+                                    return Err(
+                                        "SNMPv3 privacy algorithm is set but no privacy password"
+                                            .into(),
+                                    );
+                                }
+                                (a, _) if a != "aes" && a != "des" => {
+                                    return Err(
+                                        "SNMPv3 privacy algorithm must be 'aes' or 'des'".into()
+                                    );
+                                }
+                                // v3 authPriv
+                                _ => (),
+                            }
+                        }
                     }
                 } else {
                     return Err("Missing SNMP authentication details".into());
@@ -439,6 +449,7 @@ mod tests {
     fn cred(service: Service, credential_type: CredentialType) -> Credential {
         Credential {
             service,
+            hosts: None,
             port: None,
             credential_type,
         }
@@ -523,7 +534,7 @@ mod tests {
     fn snmp_scenarios() {
         let ok = |t: CredentialType| cred(Service::SNMP, t).validate().is_ok();
         // v1/v2c
-        assert!(ok(snmp("", "", "public", "md5", "", "")));
+        assert!(ok(snmp("", "", "public", "", "", "")));
         // v3 auth, v3 auth + privacy
         assert!(ok(snmp("user", "pw", "", "sha1", "", "")));
         assert!(ok(snmp("user", "pw", "", "md5", "priv", "aes")));
@@ -531,7 +542,7 @@ mod tests {
         assert!(!ok(snmp("", "", "", "md5", "", "")));
         // v3 secrets without username
         assert!(!ok(snmp("", "pw", "public", "md5", "", "")));
-        assert!(!ok(snmp("", "", "public", "md5", "priv", "aes")));
+        assert!(ok(snmp("", "", "public", "md5", "priv", "aes")));
         // username without password
         assert!(!ok(snmp("user", "", "", "md5", "", "")));
         // privacy fields must come in pairs and use a known algorithm
