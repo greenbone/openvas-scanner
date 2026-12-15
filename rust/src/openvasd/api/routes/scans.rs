@@ -117,7 +117,7 @@ async fn post_scans(
         })
     })
     .await?
-    .map_err(ApiError::InvalidCredentials)?;
+    .map_err(ApiError::InvalidScanConfig)?;
 
     if let Some(dup) = get_duplicate_credential_service_without_hosts(&scan.target.credentials) {
         for s in models::Service::iter() {
