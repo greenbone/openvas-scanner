@@ -18,7 +18,7 @@ pub enum SmbError {
     IO(io::ErrorKind),
     #[error("Failed to parse host: {0}")]
     InvalidHost(String),
-    #[error("SMB errror serializing response: {0}")]
+    #[error("SMB error serializing response: {0}")]
     SerializeError(String),
     #[error("SMB query: {0}")]
     SmbQuery(String),

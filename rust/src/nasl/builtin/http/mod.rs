@@ -235,7 +235,6 @@ impl NaslHttp2 {
         }
         // Establish TCP connection to the server.
         let provider = Arc::new(aws_lc_rs::default_provider());
-       
         let mut config = if let Some(pem) = handle.ca_cert.clone() {
             let mut root_store = RootCertStore::empty();
             let mut cert_reader = Cursor::new(pem);
