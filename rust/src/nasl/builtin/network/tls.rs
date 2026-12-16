@@ -12,7 +12,10 @@ use std::{
 
 use pkcs8::der::Decode;
 use rustls::{
-    ClientConfig, ClientConnection, KeyLog, RootCertStore, crypto::aws_lc_rs, pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName}, version::{TLS12, TLS13},
+    ClientConfig, ClientConnection, KeyLog, RootCertStore,
+    crypto::aws_lc_rs,
+    pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName},
+    version::{TLS12, TLS13},
 };
 use rustls_pki_types::pem::PemObject;
 
@@ -94,13 +97,13 @@ pub fn prepare_tls_client(
     let config = match transport {
         OpenvasEncaps::Tls12 => ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&TLS12])
-            .map_err(|e| TLSError::Rustls(e))?,
-        OpenvasEncaps::Tls13 =>  ClientConfig::builder_with_provider(provider)
+            .map_err(TLSError::Rustls)?,
+        OpenvasEncaps::Tls13 => ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&TLS13])
-            .map_err(|e| TLSError::Rustls(e))?,
+            .map_err(TLSError::Rustls)?,
         _ => ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
-            .map_err(|e| TLSError::Rustls(e))?,
+            .map_err(TLSError::Rustls)?,
     };
 
     let config = if cafile_path.is_empty() {

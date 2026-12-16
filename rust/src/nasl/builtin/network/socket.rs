@@ -18,7 +18,10 @@ use dns_lookup::lookup_host;
 use lazy_regex::{Lazy, lazy_regex};
 use regex::Regex;
 use rustls::{
-    ClientConnection, RootCertStore, client::{WebPkiServerVerifier, danger::ServerCertVerifier}, crypto::aws_lc_rs, pki_types::{CertificateDer, ServerName, UnixTime},
+    ClientConnection, RootCertStore,
+    client::{WebPkiServerVerifier, danger::ServerCertVerifier},
+    crypto::aws_lc_rs,
+    pki_types::{CertificateDer, ServerName, UnixTime},
 };
 use rustls_native_certs::load_native_certs;
 use socket2::{Domain, Protocol, Socket, Type};

@@ -50,7 +50,7 @@ impl Smb {
             let mut handle = self.get_by_id(smb_handle).await?;
             handle.disconnect().await?;
         }
-        Ok(self.remove(smb_handle)?)
+        self.remove(smb_handle)
     }
 
     #[nasl_function(named(smb_handle, filename))]
@@ -242,20 +242,22 @@ fn nasl_psrp_cli(
         .arg("--authentication")
         .arg(authentication.unwrap());
 
-    if krb5 && kdc.is_some() && realm.is_some() {
-        if let Some(first_kdc) = kdc.unwrap().split(",").next() {
-            if first_kdc.len() > MAX_IPV6_STR_LEN {
-                return Ok(NaslValue::Array(vec![
-                    NaslValue::Number(2),
-                    NaslValue::String("kdc hostname value too long (max 45 chars)".to_string()),
-                ]));
-            }
-            output
-                .arg("--kdc")
-                .arg(first_kdc)
-                .arg("--realm")
-                .arg(realm.unwrap());
+    if krb5
+        && kdc.is_some()
+        && realm.is_some()
+        && let Some(first_kdc) = kdc.unwrap().split(",").next()
+    {
+        if first_kdc.len() > MAX_IPV6_STR_LEN {
+            return Ok(NaslValue::Array(vec![
+                NaslValue::Number(2),
+                NaslValue::String("kdc hostname value too long (max 45 chars)".to_string()),
+            ]));
         }
+        output
+            .arg("--kdc")
+            .arg(first_kdc)
+            .arg("--realm")
+            .arg(realm.unwrap());
     }
 
     if let Some(other_args) = additional_args {
@@ -273,7 +275,7 @@ fn nasl_psrp_cli(
             ]));
         }
         for e in other_args.iter() {
-            output.arg(format!("{}", e.to_string()));
+            output.arg(format!("{}", e));
         }
     }
 

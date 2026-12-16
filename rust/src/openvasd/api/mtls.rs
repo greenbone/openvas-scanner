@@ -8,7 +8,8 @@ use axum_server::{
     tls_rustls::RustlsAcceptor,
 };
 use rustls::{
-    pki_types::{CertificateDer, pem::PemObject}, server::danger::ClientCertVerifier,
+    pki_types::{CertificateDer, pem::PemObject},
+    server::danger::ClientCertVerifier,
 };
 use sha2::{Digest, Sha256};
 use std::{fmt::Display, fs, io, path::Path, pin::Pin, sync::Arc, task};
