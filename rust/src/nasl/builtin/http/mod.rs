@@ -219,7 +219,7 @@ impl NaslHttp2 {
         ip_str: &str,
         port: u16,
         uri: String,
-        data: String,
+        data: Vec<u8>,
         method: Method,
         handle: &mut Handle,
         tls: bool,
@@ -271,7 +271,7 @@ impl NaslHttp2 {
         script_ctx: &ScriptCtx<'_>,
         stream: S,
         uri: String,
-        data: String,
+        data: Vec<u8>,
         method: Method,
         handle: &mut Handle,
     ) -> Result<(Parts, Vec<u8>), HttpError>
@@ -380,9 +380,9 @@ impl NaslHttp2 {
             _ => Duration::from_secs(TIMEOUT_SEC),
         };
 
-        let data: String = match register.local_nasl_value("data") {
-            Ok(x) => x.to_string(),
-            _ => String::new(),
+        let data: Vec<u8> = match register.local_nasl_value("data") {
+            Ok(x) => Vec::from(x),
+            _ => Vec::new(),
         };
 
         let port = match register.local_nasl_value("port") {
@@ -604,7 +604,10 @@ impl NaslHttp2 {
             _ => return Err(FnError::missing_argument("No command passed")),
         };
 
-        let (key, val) = header_item.split_once(":").expect("Missing header_item");
+        let (key, val) = match header_item.split_once(":") {
+            Some(a) => a,
+            None => return Err(FnError::wrong_unnamed_argument("key:value", header_item)),
+        };
 
         let handle_id = match register.local_nasl_value("handle") {
             Ok(NaslValue::Number(x)) => *x as i32,
@@ -687,7 +690,7 @@ async fn http_req_shared(
     keyword: Method,
     port: Port,
     item: String,
-    data: Option<String>,
+    data: Option<NaslValue>,
 ) -> Result<NaslValue, FnError> {
     let p: u16 = port.into();
     let tmp_key = format!("http/{p}");
@@ -729,7 +732,8 @@ async fn http_req_shared(
 
     match data {
         Some(data) => {
-            let content = format!("Content-Length: {}\r\n\r\n", data.len());
+            let len = Vec::<u8>::from(&data).len();
+            let content = format!("Content-Length: {len}\r\n\r\n");
             request.push_str(&content);
         }
         None => request.push_str("\r\n"),
@@ -754,7 +758,7 @@ async fn head(
     script_ctx: &ScriptCtx<'_>,
     port: Port,
     item: String,
-    data: Option<String>,
+    data: Option<NaslValue>,
 ) -> Result<NaslValue, FnError> {
     http_req_shared(ctx, script_ctx, Method::HEAD, port, item, data).await
 }
@@ -765,7 +769,7 @@ async fn post(
     script_ctx: &ScriptCtx<'_>,
     port: Port,
     item: String,
-    data: Option<String>,
+    data: Option<NaslValue>,
 ) -> Result<NaslValue, FnError> {
     http_req_shared(ctx, script_ctx, Method::POST, port, item, data).await
 }
@@ -776,7 +780,7 @@ async fn delete(
     script_ctx: &ScriptCtx<'_>,
     port: Port,
     item: String,
-    data: Option<String>,
+    data: Option<NaslValue>,
 ) -> Result<NaslValue, FnError> {
     http_req_shared(ctx, script_ctx, Method::DELETE, port, item, data).await
 }
@@ -787,7 +791,7 @@ async fn put(
     script_ctx: &ScriptCtx<'_>,
     port: Port,
     item: String,
-    data: Option<String>,
+    data: Option<NaslValue>,
 ) -> Result<NaslValue, FnError> {
     http_req_shared(ctx, script_ctx, Method::PUT, port, item, data).await
 }

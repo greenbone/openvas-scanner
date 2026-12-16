@@ -324,7 +324,9 @@ check_server_http_version (const char *url)
  * @param[in] lexic Lexical context of NASL interpreter.
  *
  * @return On success the function returns a tree-cell with the http header
- *         followed by the response from the server. Null on error.
+ *         followed by the response from the server. If the server does not
+ *         support http/2, responds with a string telling the server version.
+ *         Null on other error.
  */
 static tree_cell *
 _http2_req (lex_ctxt *lexic, KEYWORD keyword)
@@ -416,12 +418,12 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
   probe_url = g_strdup (url->str);
   g_string_append (url, item);
 
-  g_message ("%s: URL: %s", __func__, url->str);
   // Set URL
   if (curl_easy_setopt (handle, CURLOPT_URL, url->str) != CURLE_OK)
     {
       g_warning ("Not possible to set the URL");
       g_free (probe_url);
+      g_string_free (url, TRUE);
       if (close_handle (handle_id))
         g_warning ("%s: Handle %d already closed", __func__, handle_id);
       return NULL;
@@ -591,15 +593,21 @@ nasl_http2_get_response_code (lex_ctxt *lexic)
       return NULL;
     }
 
+  int found = 0;
   for (table_slot = 0; table_slot < MAX_HANDLES; table_slot++)
-    if (handle_table[table_slot] != NULL
-        && handle_table[table_slot]->handle_id == handle_id)
-      break;
-    else
-      {
-        g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
-        return NULL;
-      }
+    {
+      if (handle_table[table_slot] != NULL
+          && handle_table[table_slot]->handle_id == handle_id)
+        {
+          found = 1;
+          break;
+        }
+    }
+  if (found == 0)
+    {
+      g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
+      return NULL;
+    }
 
   retc = alloc_typed_cell (CONST_INT);
   retc->x.i_val = handle_table[table_slot]->http_code;
@@ -638,18 +646,22 @@ nasl_http2_set_custom_header (lex_ctxt *lexic)
                    "http_*(handle: <handle>, header_item:<header_item>\n");
       return NULL;
     }
-
+  int found = 0;
   for (table_slot = 0; table_slot < MAX_HANDLES; table_slot++)
     {
       if (handle_table[table_slot] != NULL
           && handle_table[table_slot]->handle_id == handle_id)
-        break;
-      else
         {
-          g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
-          return NULL;
+          found = 1;
+          break;
         }
     }
+  if (found == 0)
+    {
+      g_message ("%s: Unknown handle identifier %d", __func__, handle_id);
+      return NULL;
+    }
+
   handle_table[table_slot]->customheader =
     curl_slist_append (handle_table[table_slot]->customheader, headeritem);
 
