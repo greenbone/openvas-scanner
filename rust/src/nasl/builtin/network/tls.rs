@@ -13,6 +13,7 @@ use std::{
 use pkcs8::der::Decode;
 use rustls::{
     ClientConfig, ClientConnection, KeyLog, RootCertStore,
+    crypto::aws_lc_rs,
     pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName},
     version::{TLS12, TLS13},
 };
@@ -92,10 +93,17 @@ pub fn prepare_tls_client(
     transport: &OpenvasEncaps,
     shared_storage: &Arc<Mutex<Option<String>>>,
 ) -> Result<ClientConfig, TLSError> {
+    let provider = Arc::new(aws_lc_rs::default_provider());
     let config = match transport {
-        OpenvasEncaps::Tls12 => ClientConfig::builder_with_protocol_versions(&[&TLS12]),
-        OpenvasEncaps::Tls13 => ClientConfig::builder_with_protocol_versions(&[&TLS13]),
-        _ => ClientConfig::builder(),
+        OpenvasEncaps::Tls12 => ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&TLS12])
+            .map_err(TLSError::Rustls)?,
+        OpenvasEncaps::Tls13 => ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&TLS13])
+            .map_err(TLSError::Rustls)?,
+        _ => ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(TLSError::Rustls)?,
     };
 
     let config = if cafile_path.is_empty() {
@@ -109,8 +117,7 @@ pub fn prepare_tls_client(
         root_store.add_parsable_certificates(
             rustls::pki_types::pem::ReadIter::new(&mut reader).map(|res| res.unwrap()),
         );
-
-        ClientConfig::builder().with_root_certificates(root_store)
+        config.with_root_certificates(root_store)
     };
 
     let mut config = if !cert_path.is_empty() && !key_path.is_empty() {

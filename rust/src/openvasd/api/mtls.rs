@@ -144,8 +144,8 @@ pub fn create_verifier(client_certs_path: &Path) -> anyhow::Result<Arc<dyn Clien
             roots.add_parsable_certificates(certs.collect::<Result<Vec<_>, _>>()?);
         }
     }
-
-    rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
         // Allow connections without client certificates.
         // This pushes the authentication to the AuthService.
         .allow_unauthenticated()

@@ -148,13 +148,17 @@ pub async fn run(cfg: &ApiConfig) -> anyhow::Result<i32> {
                 let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
             }
 
+            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            let builder = rustls::ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()?;
+
             let mut server_config =
                 if let Some(client_certs_path) = cfg.tls_cfg.client_certs.as_ref() {
                     let verifier = mtls::create_verifier(client_certs_path)?;
-                    rustls::ServerConfig::builder().with_client_cert_verifier(verifier)
+                    builder.with_client_cert_verifier(verifier)
                 } else {
                     // No mTLS
-                    rustls::ServerConfig::builder().with_no_client_auth()
+                    builder.with_no_client_auth()
                 }
                 .with_single_cert(vec![server_cert], server_key)?;
 
