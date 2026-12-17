@@ -29,6 +29,7 @@ Prerequisites:
 * libbsd
 * krb5-multidev
 * libmagic-dev
+* cjson >= 1.7.14
 
 Prerequisites for building documentation:
 * Doxygen
