@@ -18,7 +18,7 @@ Get an ICMP element from a IPv6 datagram. It returns a data block or an integer,
 
 - ip: is the IPv6 datagram.
 - element: is the name of the field to get
-  
+
 Valid IP elements to get are:
 
 - ip6_v

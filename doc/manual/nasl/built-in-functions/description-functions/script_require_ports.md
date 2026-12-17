@@ -22,7 +22,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_require_ports("Services/www", 443);
 ```
 

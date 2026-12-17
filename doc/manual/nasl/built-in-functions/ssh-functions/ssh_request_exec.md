@@ -19,6 +19,7 @@ The first positional argument contains the SSH session ID as *int* returned by *
 The command itself is expected as string in the named argument *cmd*.
 
 The named parameter *stdout* and *stderr* are expected as *int* either set to 0 or 1. Regarding the handling of the stderr and stdout stream, this function may be used in different modes:
+
 - if either the named arguments *stdout* or *stderr* are given and that one is set to 1, only the output of the specified stream is returned.
 - if *stdout* and *stderr* are both given and set to 1, the output of both is returned interleaved.
 NOTE: The following feature has not yet been implemented: The output is guaranteed not to switch between stderr and stdout within a line.

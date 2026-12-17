@@ -33,7 +33,8 @@ The argument *string* or *find* are missing.
 ## EXAMPLES
 
 1. Replace a string:
-```c#
+
+```cs
 a = str_replace(string: "abbcbbdbbe", find: "bb", replace: "xx");
 
 display(a);

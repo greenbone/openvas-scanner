@@ -20,6 +20,6 @@ A string representation of the given number.
 
 ## EXAMPLES
 
-```cpp
+```cs
 display(dec2str(num: 23));
 ```

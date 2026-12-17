@@ -14,8 +14,8 @@
 
 Encrypt the given data using the blowfish algorithm in CBC mode.
 
-The key must be 16 bytes long. 
-The iv must be at least 8 bytes long. 
+The key must be 16 bytes long.
+The iv must be at least 8 bytes long.
 Data must be a multiple of 8 bytes long.
 
 ## RETURN VALUE

@@ -9,6 +9,7 @@
 *void* **scanner_add_port**(port: *int, proto: *string*);
 
 **scanner_add_port** takes two named arguments:
+
 - port: is the port number.
 - proto: is "tcp" or "udp". This is optional and "tcp" is the default.
 

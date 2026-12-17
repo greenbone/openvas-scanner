@@ -17,6 +17,7 @@ This function runs a command on a given certificate object.
 The first unnamed argument is an *int* containing the certificate ID, given by **[cert_open(3nasl)](cert_open.md)**.
 
 The second unnamed argument is a *string* containing the command to run on the certificate object. Available commands are:
+
 - *serial* - get the serial number of the certificate as a hex string
 - *issuer* - get the issuer as *string* in the rfc-2253 format
 - *subject* - get the subject of the certificate as *string* in the rfc-2253 format. To query the subjectAltName the named parameter *idx* with values starting at 1 can be used. In this case the format is either a *string* in rfc-2253 format, a rfc2822 mailbox name indicated by the first character being a left angle bracket or a S-expression in advanced format for all other types of subjectAltNames which is indicated by an opening parentheses.

@@ -23,6 +23,7 @@ so information can be adjusted and must be published using
 one the scanner that is used. There are currently 2 scanner types available: Notus and
 Skiron. Their response have different formats and also will be parsed differently. The
 format for Notus has the following structure:
+
 ```json
 [
   0: {
@@ -53,6 +54,7 @@ The root element is a list of results.
 The elements can be accessed by using the normal NASL array handling. For more information see the example.
 
 The format for Skiron has the following structure:
+
 ```json
 [
   {
@@ -88,7 +90,8 @@ Possible errors
 ## EXAMPLE
 
 **1** Run a manual table driven lsc and publish results:
-```cpp
+
+```cs
 package_list = 'libzmq3-dev-0:4.3.0-4+deb10u1\nlibzmq5-4.3.1-4+deb10u1\ndosbox-0.74-2-3+deb10u1';
 product = "debian_10";
 
@@ -101,7 +104,8 @@ foreach result (ret)
 ```
 
 **2** Run a manual table driven lsc and access result fields:
-```cpp
+
+```cs
 package_list = 'libzmq3-dev-0:4.3.0-4+deb10u1\nlibzmq5-4.3.1-4+deb10u1\ndosbox-0.74-2-3+deb10u1';
 product = "debian_10";
 

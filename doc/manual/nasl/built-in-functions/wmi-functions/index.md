@@ -1,9 +1,10 @@
 # WMI Functions
 
-## GENERAL
+## General
 
 Provides WMI (Windows Management Instrumentation) functionalities via calling functions of a appropriate library.
 The API offers three groups of functions:
+
 1. WMI_FUNCTIONS: run all-purpose queries
 2. WMI_RSOP_FUNCTIONS (RSoP = Resultant Set of Policy): run RSoP queries
 3. WMI_REGISTRY_FUNCTIONS: read and write values from/to the registry
@@ -12,7 +13,7 @@ These functions are only available when
 **[openvas-smb](https://github.com/greenbone/openvas-smb)** is
 installed.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[wmi_close](wmi_close.md)** - closes an opened WMI handle
 - **[wmi_connect](wmi_connect.md)** - Connect to a WMI service on the current target system

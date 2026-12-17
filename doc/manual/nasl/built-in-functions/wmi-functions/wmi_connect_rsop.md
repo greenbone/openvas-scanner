@@ -27,6 +27,7 @@ The named argument *password* contains the password.
 The optional named argument *ns* contains the namespace to use. The default namespace is *root\\cimv2*.
 
 The optional named argument *option* is a *string* containing options for the WMI connection. The option must be given in the format "\[opt1, opt2, ...\]". here a list of all options:
+
 - sign: Use RPC integrity authentication level
 - seal: Enable RPC privacy (encryption) authentication level
 - connect: Use RPC connect level authentication (auth, but no sign or seal)
@@ -53,7 +54,8 @@ WMI connection failed or missing WMI support.
 
 ## EXAMPLE
 Integrated example of an :
-```c#
+
+```cs
 usrname = get_kb_item( "SMB/login" );
 passwd  = get_kb_item( "SMB/password" );
 

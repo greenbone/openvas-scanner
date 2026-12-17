@@ -13,6 +13,7 @@
 ## DESCRIPTION
 
 This function takes any argument of any type, converts them into strings and concatenates them. The conversion of the arguments have these rules:
+
 - *int*: the decimal number is just converted into a string
 - *string*: is just taken as it is
 - *array*: is converted in its readable form

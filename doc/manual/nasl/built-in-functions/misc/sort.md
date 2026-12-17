@@ -16,12 +16,14 @@ Sorts the values of an array in ascending order. When given a dict it will drop 
 
 So when given an dict:
 
-```
+```cs
 a["test"] = 1;
 a[1] = 0;
 b = sort(a);
 ```
+
 than b will be
+
 ```
 [0: 0, 1: 1]
 ```
@@ -30,11 +32,11 @@ and the key `test` will be dropped.
 
 ## Returns
 
-An ascending sorted array. 
+An ascending sorted array.
 
 ## EXAMPLES
 
-```cpp
+```cs
 a["test"] = 2;
 a[1] = 3;
 

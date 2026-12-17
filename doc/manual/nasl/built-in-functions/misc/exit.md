@@ -16,6 +16,6 @@ exit ends the script with the given result code.
 
 ## EXAMPLES
 
-```cpp
+```cs
 exit(1);
 ```

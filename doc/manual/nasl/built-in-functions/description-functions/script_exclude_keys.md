@@ -20,7 +20,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_exclude_keys("Settings/disable_cgi_scanning");
 ```
 

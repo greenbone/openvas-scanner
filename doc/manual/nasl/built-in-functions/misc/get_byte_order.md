@@ -22,6 +22,6 @@ Returns the byte order of the system. True when little-endian and false when big
 
 ## EXAMPLES
 
-```cpp
+```cs
 let le = get_byte_order();
 ```

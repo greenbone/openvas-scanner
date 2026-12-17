@@ -33,12 +33,14 @@ parameter *value* is *int* and its value is -1
 ## EXAMPLES
 
 **1**: Create an entry
-```cpp
+
+```cs
 replace_kb_item(name: "foo", value: "bar");
 ```
 
 **2**: Create an entry and replace it
-```cpp
+
+```cs
 replace_kb_item(name: "foo", value: "bar");
 replace_kb_item(name: "foo", value: "baz");
 ```

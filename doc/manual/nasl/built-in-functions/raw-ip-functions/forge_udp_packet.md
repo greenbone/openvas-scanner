@@ -34,7 +34,8 @@ The modified IP datagram or NULL on error.
 ## EXAMPLES
 
 Dump the forged udp packet:
-```cpp
+
+```cs
 data = "some data";
 
 UDP_LEN = strlen(blat) + 8;

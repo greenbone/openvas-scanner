@@ -13,6 +13,7 @@
 ## DESCRIPTION
 
 Fills an IPv6 datagram with ICMP data. Note that the ip_p field is not updated. It returns the modified IPv6 datagram. Its arguments are:
+
 - *ip6*: IPv6 datagram that is updated.
 - *data*: Payload.
 - *icmp_type*: ICMP type. 0 by default.

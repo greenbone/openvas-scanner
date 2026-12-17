@@ -1,10 +1,10 @@
 # String functions
 
-## GENERAL
+## General
 
 Functions in this family are used to create and manipulate NASL strings.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[chomp](chomp.md)** - removes trailing whitespaces from a string
 - **[crap](crap.md)** - fill a string of desired length with given pattern

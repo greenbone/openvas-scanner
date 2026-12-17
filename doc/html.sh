@@ -3,167 +3,156 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# Do not substitute matching portion of pattern for every & character
-# in the replacement text when doing pattern substitution.
-shopt -u patsub_replacement
+set -euo pipefail
 
 print_progress() {
-    # echo -ne "\033[2K"
+    cfiles=$((cfiles + 1))
     terminal_width=$(tput cols)
     bar_width=$((terminal_width - 7))
     percent=$((100 * cfiles / nfiles))
     progress=$((percent * bar_width / 100))
     empty=$((bar_width - progress))
-    echo -ne "["
-    for ((i=0;i<$progress;i++))
-    do
-        echo -ne "▇"
+    printf "[" >&2
+    for ((i=0; i < progress; i++)); do
+        printf "▇" >&2
     done
-    for ((i=0;i<$empty;i++))
-    do
-        echo -ne " "
+    for ((i=0; i < empty; i++)); do
+        printf " " >&2
     done
-    echo -ne "]$percent%"
-    if [ $cfiles == $nfiles ]
-    then
-        echo -ne "\nDone\n"
+    printf "]%s%%" "${percent}" >&2
+    if ((cfiles == nfiles)); then
+        printf '\n%s\n' "done." >&2
     else
-        echo -ne "\r"
+        printf '\r' >&2
     fi
 }
 
-make_entry() {
-    toc="$toc<li>"
+printtocentry() {
+    local page="$1"
 
-    line=$(head -n 1 "$entry")
-    title=${line:2}
-
-    case "${title}" in
-        *" - "*)
-            echo "Don't use space minus space ( - ) in titles, that will trip up toc expansion" >&2
-            echo "Bailing on $entry"
-            exit 65
-            ;;
-    esac
-
-    link=$entry
-    link=${link//manual/html}
-    link=${link//.md/.html}
-    link=${link#"$root_dir_prefix"}
-    
-    toc="$toc<a href=%ROOT%$link>$title</a>"
-
-    toc="$toc</li>"
-}
-
-recursive_toc() {
-    if [ $first == 0 ]; then
-        first=1
-        toc="$toc<ul class=\"collapsible\">" 
-        entry="$search_dir"/index.md
-        make_entry
-        toc="$toc</ul>"
+    pagesource="${page}"
+    if [[ -d "${page}" ]]; then
+        pagesource="${page}/index.md"
     fi
-    for entry in "$search_dir"/*
-    do
-        toc="$toc<ul class=\"collapsible\">"     
-        # In case of folder iterate through it
-        if [[ -d $entry ]]; then
-            search_dir="$entry"
-            entry="$entry"/index.md
-            make_entry
-            entry=${entry//\/index.md/""}
-            recursive_toc
-        # Else make an entry for the file
-        elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
-            cfiles=$((cfiles + 1))
-            print_progress
-            filename="$(basename -- $entry)"
-            if [ $filename != index.md ]; then
-                make_entry
-            fi
-        fi
-        toc="$toc</ul>"
-    done
+    header="$(head -n1 "${pagesource}")"
+    title="${header:2}"
+    href="${pagesource%.md}.html"
+
+    printf '<ul class="collapsible">'
+    printf '<li><a href="%s">%s</a></li>' "${href}" "${title}"
+
+    if [[ -d "${page}" ]]; then
+        printdirtoc "${page}"
+    fi
+
+    printf '</ul>'
+
+    print_progress
 }
 
-create_html_dict() {
-    dict=$entry
-    dict=${dict//manual/html}
-    mkdir $dict
+printdirtoc() {
+    local relativesubdir="$1"
+    local page
+
+    pagesindir="$(find "${relativesubdir}" \
+                      -mindepth 1 \
+                      -maxdepth 1 \
+                      -type d \
+                      -o \
+                      -type f \
+                      -a -name '*.md' \
+                      -a '!' -name index.md)"
+    sortedpagesindir="$(sort <<<"${pagesindir}")"
+    while read -r page; do
+        printtocentry "${page}"
+    done <<<"${sortedpagesindir}"
 }
 
-make_html() {
-    content=$(pandoc --lua-filter "${base_dir}verify-links.lua" \
-                     -f markdown -t html $entry)
-    content=${content//.md/.html}
+printtoc() {
+    manualsdir="$1"
+    olddir="$(pwd)"
+    cd "${manualsdir}"
 
-    head_name=$(head -n 1 $entry)
-    head_name=${head_name//\# /}
-
-    html=$template
-    html=${html//\%TITLE\%/${head_name}}
-    html=${html//\%CSS\%/${root_dir}${css_path}}
-    html=${html//\%JS\%/${root_dir}${js_path}}
-    toc_relative=${toc//\%ROOT\%/${root_dir}}
-    html=${html//\%TOC\%/${toc_relative}}
-    html=${html//\%CONTENT\%/${content}}
-    
-    file=$entry
-    file=${file//manual/html}
-    file=${file//.md/.html}
-
-    echo "$html" > "$file"
+    printtocentry .
+    # Final toc line can not be scrolled into view when a big
+    # directory like cryptographic is selected without some trailing
+    # padding.
+    printf '<hr style="visibility: hidden">\n'
+    cd "${olddir}"
 }
 
-recursive_html() {
-    for entry in "$search_dir"/*
-    do 
-        # In case of folder iterate through it
-        if [[ -d $entry ]]; then
-            create_html_dict
-            search_dir="$entry"
-            root_dir="$root_dir../"
-            recursive_html
-            root_dir=${root_dir%"../"}
-        # Else make an entry for the file
-        elif [[ -f $entry ]] && [[ $entry =~ .md$ ]]; then
-            cfiles=$((cfiles + 1))
-            print_progress
-            filename="$(basename -- $entry)"
-            make_html
-        fi
-    done
+renderpage() {
+    local pagedir="$1"
+    local pagestem="$2"
+
+    # Compute how to refer to other pages from this one.
+    slashes="${pagedir//[^\/]/}"
+    rootdirref=".${slashes//\///..}"
+
+    relativefile="${pagedir}/${pagestem}.html"
+    # Find this page in the table of contents and mark it as selected.
+    selectedtoc="${toc/href=\"${relativefile}\"/& class=\"selected\"}"
+    # Make references to other pages relative to this one.
+    relativetoc="${selectedtoc//.\//${rootdirref}/}"
+
+    headname="$(head -n 1 "${basedir}/manual/${pagedir}/${pagestem}.md")"
+    pagetitle="${headname//\# /}"
+
+    pandoc --standalone \
+           --lua-filter "${basedir}/fix-links.lua" \
+           --variable "title-prefix:Openvas user manual" \
+           --variable "pagetitle:${pagetitle}" \
+           --variable "mainfont:sansfont" \
+           --variable "fontsize:18px" \
+           --variable "margin-left:10px" \
+           --variable "margin-right:0" \
+           --variable "margin-top:0" \
+           --variable "margin-bottom:0" \
+           --variable "toc:true" \
+           --variable "table-of-contents:${relativetoc}" \
+           --variable "document-css:true" \
+           --css "${rootdirref}/${csspath}" \
+           --output "${basedir}/html/${pagedir}/${pagestem}.html" \
+           -- "${basedir}/manual/${pagedir}/${pagestem}.md"
+
+    print_progress
 }
+
+renderpages() {
+    local sourcedir="$1"
+
+    sourcesubdirs="$(find "${sourcedir}" -type d)"
+    mapfile -t subdirs < <(printf '%s' "${sourcesubdirs}")
+    mkdir -p "${subdirs[@]/manual/html}"
+
+    sourcedirpages="$(find "${sourcedir}" -type f -a -name '*.md')"
+    while read -r page; do
+        pagestem="$(basename -- "${page}" .md)"
+
+        relativepage="${page/#"${sourcedir}"/.}"
+        relativepagedir="$(dirname -- "${relativepage}")"
+
+        renderpage "${relativepagedir}" "${pagestem}"
+    done <<<"${sourcedirpages}"
+}
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+basedir="$(pwd -P)"
+sourcedir="${basedir}/manual"
 
 rm -rf html
-mkdir html
-mkdir html/css
-mkdir html/js
-mkdir html/images
+mkdir -p html/{css,images}
 
-first=0
-base_dir=$( cd "$(dirname "${BASH_SOURCE[0]}")" ; pwd -P )/
-template=$(<templates/template.html)
-root_dir=""
-root_dir_prefix="$base_dir"html/
+cp images/*.svg html/images
+cp templates/style.css html/css
+csspath=css/style.css
 
-cp templates/style.css html/css/
-css_path=css/style.css
-cp templates/script.js html/js/
-js_path=js/script.js
-cp images/*.svg html/images/
+nfiles="$(find "${sourcedir}" -type f -a -name '*.md'| wc -l)"
 
-toc=""
-
-search_dir="$base_dir"manual
-nfiles="$(find "$search_dir"/ -type f -a -name '*.md'| wc -l)"
+printf '%s\n' "Creating table of contents for html pages..."
 cfiles=0
-echo "Creating Table of Content for html pages..."
-recursive_toc
+toc="$(printtoc "${sourcedir}")"
 
-search_dir="$base_dir"manual
-echo "Creating html pages..."
+printf '%s\n' "Rendering html pages..."
 cfiles=0
-recursive_html
-exit 0
+renderpages "${sourcedir}"

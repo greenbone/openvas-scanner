@@ -1,10 +1,10 @@
 # Knowledge-Base Functions
 
-## GENERAL
+## General
 
 Knowledge-Base Functions are primarily used for inter-plugin communication.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[get_host_kb_index](get_host_kb_index.md)** - Get the KB index of the host running the current script
 - **[get_kb_item](get_kb_item.md)** - retrieves an entry from the KB

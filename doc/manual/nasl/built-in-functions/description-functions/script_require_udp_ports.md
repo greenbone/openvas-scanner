@@ -20,7 +20,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_require_udp_ports("Services/udp/sip", 5060);
 ```
 

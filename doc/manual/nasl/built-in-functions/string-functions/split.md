@@ -27,7 +27,8 @@ The split string as an *array*
 ## EXAMPLES
 
 1. Split string with keeping separator:
-```c#
+
+```cs
 a = split("aabaabaa", sep: "b");
 
 display(a);
@@ -35,7 +36,8 @@ display(a);
 ```
 
 2. Split string discarding separator:
-```c#
+
+```cs
 a = split("aabaabaa", sep: "b", keep: FALSE);
 
 display(a);

@@ -1,10 +1,10 @@
 # Glue functions
 
-## GENERAL
+## General
 
 This part contains functions that are dependent on openVAS.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[get_preference](get_preference.md)** - get a preference
 - **[get_script_oid](get_script_oid.md)** - get the OID of the current script

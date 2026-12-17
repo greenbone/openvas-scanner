@@ -25,6 +25,7 @@ To perform a public key based authentication, the named argument *privatekey* is
 The named argument *passphrase* contains a passphrase as a *string*. It is used for public key based authentication with a protected key.
 
 If both *password* and *privatekey* are given, only *password* is used. If neither are given the value ar taken from the KB:
+
 - *Secret/SSH/password* for *password*
 - *Secret/SSH/privatekey* for *privatekey*
 - *Secret/SSH/passphrase* for *passphrase*

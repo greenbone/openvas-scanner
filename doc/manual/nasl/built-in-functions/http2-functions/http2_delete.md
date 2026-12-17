@@ -22,7 +22,8 @@ It returns a string (the http response). Null on error
 ## EXAMPLES
 
 Delete and display the formated delete request:
-```cpp
+
+```cs
 h = http2_handle();
 display(h);
 

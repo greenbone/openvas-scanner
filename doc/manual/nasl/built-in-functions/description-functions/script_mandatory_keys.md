@@ -20,7 +20,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_mandatory_keys("ssh/login/centos", "ssh/login/rpms", re:"ssh/login/release=CentOS7");
 ```
 

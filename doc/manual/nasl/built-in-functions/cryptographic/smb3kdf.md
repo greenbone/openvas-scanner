@@ -10,7 +10,7 @@
 
 **smb3kdf** It takes six named arguments cryptkey, user, domain, ntlmv2_hash, address_list, address_list_len to generate a ntlmv2 response.
 
-The ntlmv2_hash is usually the output of `ntv2_owf_gen`. 
+The ntlmv2_hash is usually the output of `ntv2_owf_gen`.
 
 ## DESCRIPTION
 

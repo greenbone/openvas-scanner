@@ -21,7 +21,8 @@ It returns an integer or NULL on error.
 ## EXAMPLES
 
 Set a new element in the header
-```cpp
+
+```cs
 h = http2_handle();
 display(h);
 http2_set_custom_header(handle: h, handle_item: "Content-Type: application/json");

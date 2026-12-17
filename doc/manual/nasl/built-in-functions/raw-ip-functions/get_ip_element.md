@@ -16,7 +16,7 @@ Get an ICMP element from a IP datagram. It returns a data block or an integer, a
 
 - ip: is the IP datagram.
 - element: is the name of the field to get
-  
+
 Valid IP elements to get are:
 
 - ip_v

@@ -16,7 +16,7 @@ DEPRECATED
 
 tls1_prf is pseudo random function based on [rfc-4346§5](https://www.rfc-editor.org/rfc/rfc4346.html). 
 
-It uses given seed and label as a basis for the pseudo random generator while the secret is the basis of the hash limited by the given outlen parameter. 
+It uses given seed and label as a basis for the pseudo random generator while the secret is the basis of the hash limited by the given outlen parameter.
 
 ## DEPRECATED
 
@@ -32,7 +32,7 @@ Returns NULL when a given parameter is null.
 
 ## EXAMPLES
 
-```cpp
+```cs
 hash = tls1_prf(secret: "my_secret", seed: "a", label: "very secure", outlenL 48);
 ```
 

@@ -14,7 +14,7 @@
 
 prf_sha384 is pseudo random function based on [rfc-2246§5](https://www.rfc-editor.org/rfc/rfc2246.html). 
 
-It uses given seed and label as a basis for the pseudo random generator while the secret is the basis of the hash limited by the given outlen parameter. 
+It uses given seed and label as a basis for the pseudo random generator while the secret is the basis of the hash limited by the given outlen parameter.
 
 The outlen is the length of the returned value in bytes.
 
@@ -28,7 +28,7 @@ Returns NULL when a given parameter is null.
 
 ## EXAMPLES
 
-```cpp
+```cs
 hash = prf_sha384(secret: "my_secret", seed: "a", label: "very secure", outlenL 48);
 ```
 

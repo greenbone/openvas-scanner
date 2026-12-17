@@ -19,7 +19,8 @@ It returns an integer or NULL on error.
 ## EXAMPLES
 
 Close the handle identifier
-```cpp
+
+```cs
 h = http2_handle();
 display(h);
 http2_close_handle(h);

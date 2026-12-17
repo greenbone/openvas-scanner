@@ -13,6 +13,7 @@
 ## DESCRIPTION
 
 This function takes any number of arguments of any time and transforms them into a string. The conversion of different types are:
+
 - *int*: is converted to its corresponding ASCII character
 - *string*: is not converted, it is taken, as it is
 - *array*: is converted into its readable form

@@ -24,6 +24,6 @@ For example: “1067352015.030757” means 1067352015 seconds and 30757 microsec
 
 ## EXAMPLES
 
-```cpp
+```cs
 display(gettimeofday());
 ```
