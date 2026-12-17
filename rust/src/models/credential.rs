@@ -32,6 +32,26 @@ impl Default for Credential {
     }
 }
 
+/// Custom deserialization for PrivilegeInformation to enforce that either none or both
+/// fields are present.
+fn deserialize_privilege<'de, D>(d: D) -> Result<Option<PrivilegeInformation>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(serde::Deserialize)]
+    struct Raw {
+        privilege_username: Option<String>,
+        privilege_password: Option<String>,
+    }
+    let raw = <Raw as serde::Deserialize>::deserialize(d)?;
+    match (raw.privilege_username, raw.privilege_password) {
+        (None, None) => Ok(None),
+        (Some(username), Some(password)) => Ok(Some(PrivilegeInformation { username, password })),
+        (Some(_), None) => Err(serde::de::Error::missing_field("privilege_password")),
+        (None, Some(_)) => Err(serde::de::Error::missing_field("privilege_username")),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PrivilegeInformation {
     #[serde(rename = "privilege_username")]
@@ -120,7 +140,12 @@ pub enum CredentialType {
         /// The password for authentication.
         password: String,
         /// privilege credential only use for SSH service
-        #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            flatten,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_privilege"
+        )]
         privilege: Option<PrivilegeInformation>,
     },
     #[serde(rename = "usk")]
@@ -136,7 +161,12 @@ pub enum CredentialType {
         /// The private key for authentication.
         private_key: String,
         /// privilege credential only use for SSH service
-        #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            flatten,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_privilege"
+        )]
         privilege: Option<PrivilegeInformation>,
     },
     #[serde(rename = "snmp")]
@@ -174,15 +204,7 @@ impl CredentialType {
             CredentialType::KRB5 { .. } => "krb5",
         }
     }
-}
 
-impl std::fmt::Display for CredentialType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.to_str())
-    }
-}
-
-impl CredentialType {
     pub fn hide_pass(&mut self) -> Self {
         match self {
             CredentialType::UP {
@@ -258,11 +280,315 @@ impl CredentialType {
     }
 }
 
+impl std::fmt::Display for CredentialType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.to_str())
+    }
+}
+
 impl Credential {
     pub fn hide_pass(mut self) -> Self {
         Self {
             credential_type: self.credential_type.hide_pass(),
             ..self
         }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match &self.service {
+            s @ (Service::ESXi | Service::SMB | Service::Generic) => {
+                if let CredentialType::UP { username, .. } = &self.credential_type {
+                    if username.is_empty() {
+                        return Err(format!("{s} credentials must contain a username"));
+                    }
+                } else {
+                    return Err(format!("{s} credentials must contain an UP section"));
+                }
+            }
+            Service::SSH => match &self.credential_type {
+                CredentialType::UP { username, .. } => {
+                    if username.is_empty() {
+                        return Err("SSH credentials must contain a username".into());
+                    }
+                }
+                CredentialType::USK {
+                    username,
+                    private_key,
+                    password,
+                    ..
+                } => {
+                    if username.is_empty() {
+                        return Err("SSH credentials must contain a username".into());
+                    }
+
+                    if private_key.is_empty() {
+                        return Err("SSH credentials must contain a private_key".into());
+                    } else {
+                        let passphrase = password.clone().filter(|x| !x.is_empty());
+                        let result = libssh_rs::SshKey::from_privkey_base64(
+                            private_key,
+                            passphrase.as_deref(),
+                        );
+                        if result.is_err() {
+                            return Err("SSH private key could not be parsed or decrypted with the given passphrase".into());
+                        }
+                    }
+                }
+                _ => {
+                    return Err("SSH credentials must contain an UP or USK section".into());
+                }
+            },
+            Service::KRB5 => {
+                if let CredentialType::KRB5 {
+                    username,
+                    password,
+                    realm,
+                    kdc,
+                } = &self.credential_type
+                {
+                    if username.is_empty() {
+                        return Err("KRB5 credentials must contain a username".into());
+                    }
+                    if password.is_empty() {
+                        return Err("KRB5 credentials must contain a password".into());
+                    }
+                    if realm.is_empty() {
+                        return Err("KRB5 credentials must contain a realm".into());
+                    }
+                    if kdc.is_empty() {
+                        return Err("KRB5 credentials must contain a kdc".into());
+                    }
+                    if kdc
+                        .chars()
+                        .chain(realm.chars())
+                        .any(|c| c.is_whitespace() || "{}=".contains(c))
+                    {
+                        return Err(
+                            "KRB5 kdc and realm must not contain a whitespace, '{', '}' or '='"
+                                .into(),
+                        );
+                    }
+                } else {
+                    return Err("KRB5 credentials must contain a KRB5 section".into());
+                }
+            }
+            Service::SNMP => {
+                if let CredentialType::SNMP {
+                    username,
+                    password,
+                    community,
+                    auth_algorithm,
+                    privacy_password,
+                    privacy_algorithm,
+                } = &self.credential_type
+                {
+                    // neither v1/v2c nor v3
+                    if community.is_empty() && (username.is_empty() || password.is_empty()) {
+                        return Err(
+                            "SNMP credentials must contain at least a community for v1/v2c or a username and password for v3"
+                                .into(),
+                        );
+                    }
+
+                    match (username.as_str(), password.as_str()) {
+                        // v1/v2c
+                        ("", "") => (),
+                        ("", _) => {
+                            return Err("SNMPv3 password is set but no username".into());
+                        }
+                        (_, "") => {
+                            return Err("SNMPv3 username is set but no password".into());
+                        }
+                        // v3
+                        _ => {
+                            if auth_algorithm != "md5" && auth_algorithm != "sha1" {
+                                return Err(
+                                    "SNMPv3 authentication algorithm must be 'md5' or 'sha1'"
+                                        .into(),
+                                );
+                            }
+
+                            match (privacy_algorithm.as_str(), privacy_password.as_str()) {
+                                // v3 authNoPriv
+                                ("", "") => (),
+                                ("", _) => {
+                                    return Err(
+                                        "SNMPv3 privacy password is set but no privacy algorithm"
+                                            .into(),
+                                    );
+                                }
+                                (_, "") => {
+                                    return Err(
+                                        "SNMPv3 privacy algorithm is set but no privacy password"
+                                            .into(),
+                                    );
+                                }
+                                (a, _) if a != "aes" && a != "des" => {
+                                    return Err(
+                                        "SNMPv3 privacy algorithm must be 'aes' or 'des'".into()
+                                    );
+                                }
+                                // v3 authPriv
+                                _ => (),
+                            }
+                        }
+                    }
+                } else {
+                    return Err("Missing SNMP authentication details".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cred(service: Service, credential_type: CredentialType) -> Credential {
+        Credential {
+            service,
+            hosts: None,
+            port: None,
+            credential_type,
+        }
+    }
+
+    fn up(username: &str) -> CredentialType {
+        CredentialType::UP {
+            username: username.into(),
+            password: "pw".into(),
+            privilege: None,
+        }
+    }
+
+    fn snmp(
+        username: &str,
+        password: &str,
+        community: &str,
+        auth_algorithm: &str,
+        privacy_password: &str,
+        privacy_algorithm: &str,
+    ) -> CredentialType {
+        CredentialType::SNMP {
+            username: username.into(),
+            password: password.into(),
+            community: community.into(),
+            auth_algorithm: auth_algorithm.into(),
+            privacy_password: privacy_password.into(),
+            privacy_algorithm: privacy_algorithm.into(),
+        }
+    }
+
+    #[test]
+    fn up_services_require_username() {
+        for s in [Service::SSH, Service::SMB, Service::ESXi, Service::Generic] {
+            assert!(cred(s.clone(), up("user")).validate().is_ok());
+            assert!(cred(s, up("")).validate().is_err());
+        }
+    }
+
+    #[test]
+    fn wrong_credential_type_for_service() {
+        let snmp_cred = snmp("", "", "public", "md5", "", "");
+        assert!(cred(Service::SMB, snmp_cred.clone()).validate().is_err());
+        assert!(cred(Service::SSH, snmp_cred).validate().is_err());
+        assert!(cred(Service::SNMP, up("user")).validate().is_err());
+        assert!(cred(Service::KRB5, up("user")).validate().is_err());
+    }
+
+    #[test]
+    fn ssh_rejects_unparsable_private_key() {
+        let usk = CredentialType::USK {
+            username: "user".into(),
+            password: None,
+            private_key: "not a key".into(),
+            privilege: None,
+        };
+        assert!(cred(Service::SSH, usk).validate().is_err());
+    }
+
+    #[test]
+    fn krb5() {
+        let krb5 = |realm: &str, kdc: &str| {
+            cred(
+                Service::KRB5,
+                CredentialType::KRB5 {
+                    username: "user".into(),
+                    password: "pw".into(),
+                    realm: realm.into(),
+                    kdc: kdc.into(),
+                },
+            )
+            .validate()
+        };
+        assert!(krb5("EXAMPLE.COM", "kdc.example.com").is_ok());
+        assert!(krb5("", "kdc.example.com").is_err());
+        assert!(krb5("EXAMPLE.COM", "").is_err());
+        assert!(krb5("EXAMPLE.COM", "kdc example.com").is_err());
+        assert!(krb5("EXAMPLE.COM", "kdc}").is_err());
+    }
+
+    #[test]
+    fn snmp_scenarios() {
+        let ok = |t: CredentialType| cred(Service::SNMP, t).validate().is_ok();
+        // v1/v2c
+        assert!(ok(snmp("", "", "public", "", "", "")));
+        // v3 auth, v3 auth + privacy
+        assert!(ok(snmp("user", "pw", "", "sha1", "", "")));
+        assert!(ok(snmp("user", "pw", "", "md5", "priv", "aes")));
+        // nothing to authenticate with
+        assert!(!ok(snmp("", "", "", "md5", "", "")));
+        // v3 secrets without username
+        assert!(!ok(snmp("", "pw", "public", "md5", "", "")));
+        assert!(ok(snmp("", "", "public", "md5", "priv", "aes")));
+        // username without password
+        assert!(!ok(snmp("user", "", "", "md5", "", "")));
+        // privacy fields must come in pairs and use a known algorithm
+        assert!(!ok(snmp("user", "pw", "", "md5", "priv", "")));
+        assert!(!ok(snmp("user", "pw", "", "md5", "", "aes")));
+        assert!(!ok(snmp("user", "pw", "", "md5", "priv", "3des")));
+        // auth algorithm must be present and known
+        assert!(!ok(snmp("user", "pw", "", "", "", "")));
+        assert!(!ok(snmp("user", "pw", "", "sha256", "", "")));
+    }
+
+    #[test]
+    fn privilege_requires_both_fields() {
+        let parse = |json: &str| serde_json::from_str::<Credential>(json);
+
+        let c = parse(r#"{"service":"ssh","up":{"username":"u","password":"p"}}"#).unwrap();
+        assert!(matches!(
+            c.credential_type,
+            CredentialType::UP {
+                privilege: None,
+                ..
+            }
+        ));
+
+        let c = parse(
+            r#"{"service":"ssh","up":{"username":"u","password":"p",
+                "privilege_username":"r","privilege_password":"rp"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            c.credential_type,
+            CredentialType::UP {
+                privilege: Some(_),
+                ..
+            }
+        ));
+
+        assert!(
+            parse(
+                r#"{"service":"ssh","up":{"username":"u","password":"p","privilege_username":"r"}}"#
+            )
+            .is_err()
+        );
+        assert!(
+            parse(r#"{"service":"ssh","up":{"username":"u","password":"p","privilege_password":"rp"}}"#)
+                .is_err()
+        );
     }
 }
