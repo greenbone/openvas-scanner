@@ -424,8 +424,6 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
       g_warning ("Not possible to set the URL");
       g_free (probe_url);
       g_string_free (url, TRUE);
-      if (close_handle (handle_id))
-        g_warning ("%s: Handle %d already closed", __func__, handle_id);
       return NULL;
     }
   g_string_free (url, TRUE);
@@ -530,8 +528,6 @@ _http2_req (lex_ctxt *lexic, KEYWORD keyword)
         g_warning ("%s: Error sending request: %s", __func__,
                    curl_easy_strerror (ret));
       g_free (probe_url);
-      if (close_handle (handle_id))
-        g_warning ("%s: Handle %d already closed", __func__, handle_id);
       g_free (response.ptr);
       g_free (header_data.ptr);
       if (err_msg == NULL)
