@@ -63,18 +63,17 @@ pread_streams (int fdout, int fderr)
             continue;
           return NULL;
         }
-      bzero (buf, sizeof (buf));
       if (FD_ISSET (fdout, &fds))
         {
           ret_out = read (fdout, buf, sizeof (buf));
           if (ret_out > 0)
-            g_string_append (str, buf);
+            g_string_append_len (str, buf, strnlen (buf, ret_out));
         }
       if (FD_ISSET (fderr, &fds))
         {
           ret_err = read (fderr, buf, sizeof (buf));
           if (ret_err > 0)
-            g_string_append (str, buf);
+            g_string_append_len (str, buf, strnlen (buf, ret_err));
         }
       if (ret_out <= 0 && ret_err <= 0)
         break;
