@@ -63,10 +63,18 @@ async fn check_server_http_version(ip_str: &str, port: u16, tls: bool) -> &'stat
             return test_http1(tcp, ip_str).await;
         }
         // Insecure is in purpose, so we don't require certs for the version check.
-        let mut config = ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerifier))
-            .with_no_client_auth();
+        let provider = Arc::new(aws_lc_rs::default_provider());
+        let mut config = match ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+        {
+            Ok(c) => c,
+            Err(_) => {
+                return Some("unknown");
+            }
+        }
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NoVerifier))
+        .with_no_client_auth();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         let server_name = ip_str.to_owned().try_into().ok()?;
         let stream = TlsConnector::from(Arc::new(config))
