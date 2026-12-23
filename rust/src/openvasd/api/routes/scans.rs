@@ -117,7 +117,7 @@ async fn post_scans(
         })
     })
     .await?
-    .map_err(ApiError::InvalidCredentials)?;
+    .map_err(ApiError::InvalidScanConfig)?;
 
     if let Some(dup) = get_duplicate_credential_service_without_hosts(&scan.target.credentials) {
         for s in models::Service::iter() {
@@ -128,6 +128,19 @@ async fn post_scans(
             }
         }
     }
+
+    for s in scan.target.credentials.iter() {
+        if matches!(s.service, models::Service::Generic) {
+            return Err(ApiError::InvalidScanConfig(
+                "generic credentials are only supported for container-image scans".into(),
+            ));
+        }
+    }
+
+    let s = scan.clone();
+    tokio::task::spawn_blocking(move || s.validate())
+        .await?
+        .map_err(ApiError::InvalidScanConfig)?;
 
     // generate a random scan id if none was given
     if scan.scan_id.is_empty() {

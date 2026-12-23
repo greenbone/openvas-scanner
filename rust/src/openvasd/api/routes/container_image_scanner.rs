@@ -123,20 +123,15 @@ async fn post_scans(
         scan.scan_id = uuid::Uuid::new_v4().into();
     }
 
-    let creds = scan.target.credentials.clone();
-    tokio::task::spawn_blocking(move || {
-        creds.iter().try_for_each(|c| {
-            if !matches!(c.credential_type, models::CredentialType::UP { .. }) {
-                return Err(format!(
-                    "{} credentials are not supported for the container-image-scanner",
-                    c.credential_type
-                ));
-            }
-            c.validate()
-        })
-    })
-    .await?
-    .map_err(ApiError::InvalidCredentials)?;
+    for c in scan.target.credentials.iter() {
+        if !matches!(c.credential_type, models::CredentialType::UP { .. }) {
+            return Err(ApiError::InvalidScanConfig(format!(
+                "{} credentials are not supported for the container-image-scanner",
+                c.credential_type
+            )));
+        }
+        c.validate().map_err(ApiError::InvalidScanConfig)?;
+    }
 
     scanner.post_scan(&client_id, &scan).await?;
     Ok((StatusCode::CREATED, Json(scan.scan_id.clone())).into_response())
