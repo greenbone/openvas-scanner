@@ -33,6 +33,8 @@ pub enum ApiError {
     Json(#[from] JsonRejection),
     #[error("invalid user input: {0}")]
     InvalidInput(String),
+    #[error("invalid credentials: {0}")]
+    InvalidCredentials(String),
     #[error("failed to fetch VT: {0}")]
     VtsError(WorkerError),
     #[error("tokio error: {0}")]
@@ -62,6 +64,7 @@ impl ApiError {
             ApiError::ScanRunning => StatusCode::CONFLICT,
             ApiError::Json(_) => StatusCode::BAD_REQUEST,
             ApiError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+            ApiError::InvalidCredentials(_) => StatusCode::BAD_REQUEST,
             ApiError::VtsError(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::JoinError(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::UnavailableCmd(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -106,6 +109,7 @@ impl From<ApiError> for ErrorJson {
             ),
             ApiError::Json(err) => ("Failed to process JSON".to_string(), Some(err.to_string())),
             ApiError::InvalidInput(err) => ("Invalid query".to_string(), Some(err)),
+            ApiError::InvalidCredentials(err) => ("Invalid credentials".to_string(), Some(err)),
             ApiError::UnavailableCmd(err) => ("Internal server error".to_string(), Some(err)),
         };
 

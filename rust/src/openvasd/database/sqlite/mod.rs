@@ -425,6 +425,244 @@ pub mod tests {
         create_test_pool("openvasd", &super::MIGRATOR, Some(version)).await
     }
 
+    // Returns the result of `sqlite` as a sorted list of strings.
+    pub async fn dump_query(pool: &SqlitePool, sql: &str) -> Vec<String> {
+        let mut rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string()))
+            .fetch_all(pool)
+            .await
+            .unwrap_or_else(|e| panic!("unable to dump `{sql}`: {e}"));
+        rows.sort();
+        rows
+    }
+
+    // Returns every row of `table` as a JSON array of all its columns, in column order.
+    pub async fn dump_table(pool: &SqlitePool, table: &str) -> Vec<String> {
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info(?) ORDER BY cid")
+                .bind(table)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        assert!(!columns.is_empty(), "table `{table}` does not exist");
+        let columns = columns
+            .iter()
+            .map(|c| format!("\"{c}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        dump_query(
+            pool,
+            &format!("SELECT json_array({columns}) FROM \"{table}\""),
+        )
+        .await
+    }
+
+    // Asserts invariants that must hold after every migration.
+    pub async fn assert_db_consistent(pool: &SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+
+        let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(integrity, vec!["ok".to_string()], "integrity check failed");
+
+        let (violations, details): (i64, Option<String>) = sqlx::query_as(
+            r#"SELECT count(*), group_concat("table" || ' -> ' || parent, ', ')
+               FROM pragma_foreign_key_check"#,
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        assert_eq!(violations, 0, "foreign key violations: {details:?}");
+
+        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            foreign_keys, 1,
+            "foreign keys must be enabled after migrations"
+        );
+    }
+
+    // The last migration before the database normalization.
+    const PRE_NORMALIZE_VERSION: i64 = 20261001130000;
+
+    // Two scans with entries in every table that references a scan.
+    const SEED_PRE_NORMALIZE: &str = r#"
+        INSERT INTO client_scan_map (id, client_id, scan_id) VALUES
+            (7, 'client1', 'scan1'),
+            (3, 'client2', 'scan2');
+
+        INSERT INTO scans (id, created_at, start_time, end_time, host_dead, host_alive,
+                           host_queued, host_excluded, host_all, status, auth_data) VALUES
+            (7, '2026-01-02 03:04:05', 100, 200, 1, 2, 3, 4, 10, 'succeeded', 'AQIDBAUGBwgJCgsM aFEf'),
+            (3, '2026-02-03 04:05:06', 300, NULL, 0, 0, 5, 0, 5, 'running', '2 ZWZnaGlqa2xtbm9w VFCf');
+
+        INSERT INTO preferences (id, key, value) VALUES
+            (7, 'max_hosts', '20'),
+            (7, 'timeout', '60'),
+            (3, 'max_hosts', '1');
+
+        INSERT INTO ports (id, protocol, start, end, alive) VALUES
+            (7, 'tcp', 22, NULL, false),
+            (7, 'udp', 100, 200, true),
+            (3, 'udp_tcp', 1, 65535, false);
+
+        INSERT INTO alive_methods (id, method) VALUES
+            (7, 'icmp'),
+            (7, 'tcp_syn'),
+            (3, 'arp');
+
+        INSERT INTO hosts (id, host) VALUES
+            (7, '192.168.0.1'),
+            (7, 'example.com'),
+            (3, '10.0.0.0/24');
+
+        INSERT INTO host_scanning (id, host_ip, progress) VALUES
+            (7, '192.168.0.1', 50),
+            (3, '10.0.0.1', 10);
+
+        INSERT INTO vts (id, vt) VALUES
+            (7, '1.3.6.1.4.1.25623.1.0.10001'),
+            (7, '1.3.6.1.4.1.25623.1.0.10002'),
+            (3, '1.3.6.1.4.1.25623.1.0.10001');
+
+        INSERT INTO vt_parameters (id, vt, param_id, param_value) VALUES
+            (7, '1.3.6.1.4.1.25623.1.0.10001', 1, 'yes'),
+            (7, '1.3.6.1.4.1.25623.1.0.10001', 2, NULL),
+            (3, '1.3.6.1.4.1.25623.1.0.10001', 1, 'no');
+
+        INSERT INTO results (scan_id, id, type, ip_address, hostname, oid, port, protocol, message,
+                             detail_name, detail_value, source_type, source_name, source_description) VALUES
+            (7, 0, 'alarm', '192.168.0.1', 'host1', '1.3.6.1.4.1.25623.1.0.10001', 22, 'tcp', 'message',
+                NULL, NULL, NULL, NULL, NULL),
+            (7, 1, 'host_detail', '192.168.0.1', 'host1', '1.3.6.1.4.1.25623.1.0.10002', NULL, NULL, NULL,
+                'OS', 'linux', 'nvt', 'source', 'description'),
+            (3, 0, 'log', '10.0.0.1', NULL, '1.3.6.1.4.1.25623.1.0.10001', 80, 'tcp', 'log message',
+                NULL, NULL, NULL, NULL, NULL);
+
+        INSERT INTO resolved_hosts (id, original_host, resolved_host, kind, scan_status, host_status) VALUES
+            (7, 'example.com', '93.184.216.34', 'dns', 'succeeded', 'alive'),
+            (7, '192.168.0.1', '192.168.0.1', 'ipv4', 'scanning', 'unknown'),
+            (3, '10.0.0.0/24', '10.0.0.1', 'ipv4', 'queued', 'unknown');
+
+        INSERT INTO knowledge_base_items (id, client_scan_id, host, key, value) VALUES
+            (1, 7, '192.168.0.1', 'Host/OS', 'linux'),
+            (2, 7, '93.184.216.34', 'Ports/tcp/80', '1'),
+            (5, 3, '10.0.0.1', 'Host/dead', NULL);
+    "#;
+
+    // Tables whose content must be copied unchanged by the normalization.
+    const NORMALIZE_UNCHANGED_TABLES: &[&str] = &[
+        "preferences",
+        "ports",
+        "alive_methods",
+        "hosts",
+        "host_scanning",
+        "vts",
+        "vt_parameters",
+        "results",
+        "resolved_hosts",
+        "knowledge_base_items",
+    ];
+
+    #[tokio::test]
+    async fn test_migration_normalize_keeps_all_data() {
+        let (pool, _guard) = create_pool_with_version(PRE_NORMALIZE_VERSION).await;
+        sqlx::raw_sql(SEED_PRE_NORMALIZE)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let mut before = Vec::new();
+        for table in NORMALIZE_UNCHANGED_TABLES {
+            let rows = dump_table(&pool, table).await;
+            assert!(!rows.is_empty(), "seed data for `{table}` is missing");
+            before.push(rows);
+        }
+        let scans_before = dump_query(
+            &pool,
+            "SELECT json_array(s.id, c.client_id, c.scan_id, s.created_at, s.start_time, s.end_time,
+                               s.host_dead, s.host_alive, s.host_queued, s.host_excluded, s.host_all,
+                               s.status, s.auth_data)
+             FROM scans s JOIN client_scan_map c ON s.id = c.id",
+        )
+        .await;
+        assert_eq!(scans_before.len(), 2);
+
+        MIGRATOR.run(&pool).await.unwrap();
+        assert_db_consistent(&pool).await;
+
+        for (table, before) in NORMALIZE_UNCHANGED_TABLES.iter().zip(before) {
+            assert_eq!(
+                dump_table(&pool, table).await,
+                before,
+                "content of `{table}` changed during migration"
+            );
+        }
+
+        let scans_after = dump_query(
+            &pool,
+            "SELECT json_array(id, client_id, scan_id, created_at, start_time, end_time,
+                               host_dead, host_alive, host_queued, host_excluded, host_all,
+                               status, auth_data)
+             FROM scans",
+        )
+        .await;
+        assert_eq!(scans_after, scans_before);
+
+        let host_finished: Vec<i64> = sqlx::query_scalar("SELECT host_finished FROM scans")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(host_finished, vec![0, 0]);
+
+        let old_tables: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'client_scan_map' OR name LIKE '%\\_new' ESCAPE '\\'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(old_tables, 0, "temporary or obsolete tables left behind");
+    }
+
+    #[tokio::test]
+    async fn test_migration_normalize_cascades_after_migration() {
+        let (pool, _guard) = create_pool_with_version(PRE_NORMALIZE_VERSION).await;
+        sqlx::raw_sql(SEED_PRE_NORMALIZE)
+            .execute(&pool)
+            .await
+            .unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+
+        // deleting a scan must remove every dependent row of that scan and nothing else
+        sqlx::query("DELETE FROM scans WHERE id = 7")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        for table in NORMALIZE_UNCHANGED_TABLES {
+            let column = match *table {
+                "results" => "scan_id",
+                "knowledge_base_items" => "client_scan_id",
+                _ => "id",
+            };
+            let (deleted, remaining): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT coalesce(sum({column} = 7), 0), coalesce(sum({column} = 3), 0) FROM \"{table}\""
+            )))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(deleted, 0, "`{table}` rows of the deleted scan remain");
+            assert!(
+                remaining > 0,
+                "`{table}` rows of the other scan were deleted"
+            );
+        }
+        assert_db_consistent(&pool).await;
+    }
+
     #[tokio::test]
     async fn test_migration() {
         // run all but the latest database migration

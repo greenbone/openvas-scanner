@@ -123,6 +123,21 @@ async fn post_scans(
         scan.scan_id = uuid::Uuid::new_v4().into();
     }
 
+    let creds = scan.target.credentials.clone();
+    tokio::task::spawn_blocking(move || {
+        creds.iter().try_for_each(|c| {
+            if !matches!(c.credential_type, models::CredentialType::UP { .. }) {
+                return Err(format!(
+                    "{} credentials are not supported for the container-image-scanner",
+                    c.credential_type
+                ));
+            }
+            c.validate()
+        })
+    })
+    .await?
+    .map_err(ApiError::InvalidCredentials)?;
+
     scanner.post_scan(&client_id, &scan).await?;
     Ok((StatusCode::CREATED, Json(scan.scan_id.clone())).into_response())
 }
@@ -332,7 +347,7 @@ mod tests {
     };
     use http::HeaderValue;
     use http_body_util::BodyExt;
-    use scannerlib::models::Scan;
+    use scannerlib::models::{Credential, CredentialType, Scan, Service, Target};
 
     async fn config() -> anyhow::Result<ApiConfig> {
         let cfg = Config::from_file(
@@ -497,6 +512,63 @@ mod tests {
 
         // Must only return the scan added by client2
         assert_eq!(&client1_scans, &["scan2"]);
+
+        Ok(())
+    }
+
+    /// Tests that POST /container-image-scanner/scans only accepts valid UP credentials
+    #[tokio::test]
+    async fn post_scan_validates_credentials() -> anyhow::Result<()> {
+        let cfg = config().await?;
+        let mut router = super::router(
+            cfg.scanner,
+            Authentication::ApiKey,
+            Arc::new(vec!["client".to_string()]),
+            true,
+        )
+        .into_service();
+
+        let up = |username: &str| Credential {
+            service: Service::Generic,
+            hosts: None,
+            port: None,
+            credential_type: CredentialType::UP {
+                username: username.into(),
+                password: "pw".into(),
+                privilege: None,
+            },
+        };
+        let krb5 = Credential {
+            service: Service::KRB5,
+            hosts: None,
+            port: None,
+            credential_type: CredentialType::KRB5 {
+                username: "user".into(),
+                password: "pw".into(),
+                realm: "EXAMPLE.COM".into(),
+                kdc: "kdc.example.com".into(),
+            },
+        };
+
+        let cases = [
+            (up("user"), StatusCode::CREATED),
+            (up(""), StatusCode::BAD_REQUEST),
+            (krb5, StatusCode::BAD_REQUEST),
+        ];
+        for (credential, expected) in cases {
+            let scan = Scan {
+                target: Target {
+                    credentials: vec![credential.clone()],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut req = json_request("POST", "/", &scan);
+            req.headers_mut()
+                .insert("X-Api-Key", HeaderValue::from_static("client"));
+            let resp = send_request(&mut router, req).await;
+            assert_eq!(resp.status(), expected, "{credential:?}");
+        }
 
         Ok(())
     }
