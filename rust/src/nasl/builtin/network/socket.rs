@@ -20,6 +20,7 @@ use regex::Regex;
 use rustls::{
     ClientConnection, RootCertStore,
     client::{WebPkiServerVerifier, danger::ServerCertVerifier},
+    crypto::aws_lc_rs,
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
 use rustls_native_certs::load_native_certs;
@@ -830,12 +831,12 @@ async fn socket_cert_verify(
     {
         return Err(SocketError::FailedLoadRootCerts.into());
     }
-
+    let provider = Arc::new(aws_lc_rs::default_provider());
     let now = UnixTime::now();
     // TODO!: we need to get the target hostname name here if already fork()'ed or
     // even fork() here.
     let server = ServerName::try_from("localhost".to_owned()).unwrap();
-    let scv = WebPkiServerVerifier::builder(Arc::new(roots))
+    let scv = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
         .build()
         .unwrap();
 

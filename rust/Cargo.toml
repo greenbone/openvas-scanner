@@ -138,6 +138,9 @@ zstd = "0"
 rustls-pki-types = { version = "1.15.1", features = ["std"] }
 cidr = "0.3.2"
 fslock = "0.2.1"
+binrw = "0.15.1"
+smb = "0.13"
+sddl = "0.1.9"
 
 [workspace]
 members = ["crates/nasl-function-proc-macro"]
@@ -179,3 +182,7 @@ path = "src/feed_filter/main.rs"
 
 [workspace.metadata.cargo-shear]
 ignored-paths = ["crates/nasl-c-lib/build_support.rs"]
+
+#[patch.crates-io]
+#curve25519-dalek = { git = "https://github.com/dalek-cryptography/curve25519-dalek", version = "5.0.0" }
+#ecdsa = { git = "https://github.com/RustCrypto/signatures", branch = "ecdsa/v0.17.0", version = "0.17.0" }

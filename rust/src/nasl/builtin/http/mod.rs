@@ -13,6 +13,7 @@ use crate::storage::items::kb::{GlobalSettings, KbKey};
 
 pub use error::HttpError;
 use h2::client;
+use rustls::crypto::aws_lc_rs;
 
 use core::convert::AsRef;
 use http::{Method, Request, response::Parts};
@@ -62,10 +63,18 @@ async fn check_server_http_version(ip_str: &str, port: u16, tls: bool) -> &'stat
             return test_http1(tcp, ip_str).await;
         }
         // Insecure is in purpose, so we don't require certs for the version check.
-        let mut config = ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerifier))
-            .with_no_client_auth();
+        let provider = Arc::new(aws_lc_rs::default_provider());
+        let mut config = match ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+        {
+            Ok(c) => c,
+            Err(_) => {
+                return Some("unknown");
+            }
+        }
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NoVerifier))
+        .with_no_client_auth();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         let server_name = ip_str.to_owned().try_into().ok()?;
         let stream = TlsConnector::from(Arc::new(config))
@@ -232,7 +241,8 @@ impl NaslHttp2 {
                 .send_h2(ctx, script_ctx, tcp, uri, data, method, handle)
                 .await;
         }
-
+        // Establish TCP connection to the server.
+        let provider = Arc::new(aws_lc_rs::default_provider());
         let mut config = if let Some(pem) = handle.ca_cert.clone() {
             let mut root_store = RootCertStore::empty();
             let mut cert_reader = Cursor::new(pem);
@@ -240,11 +250,15 @@ impl NaslHttp2 {
                 rustls::pki_types::pem::ReadIter::new(&mut cert_reader).map(|res| res.unwrap()),
             );
 
-            ClientConfig::builder()
+            ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(|e| HttpError::Custom(e.to_string()))?
                 .with_root_certificates(root_store)
                 .with_no_client_auth()
         } else {
-            ClientConfig::builder()
+            ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(|e| HttpError::Custom(e.to_string()))?
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(NoVerifier))
                 .with_no_client_auth()
