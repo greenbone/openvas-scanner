@@ -20,6 +20,6 @@ Decompressed data.
 
 ## EXAMPLES
 
-```cpp
+```cs
 compressed = gunzip(gzip(data: "very large"));
 ```

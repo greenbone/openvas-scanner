@@ -28,7 +28,7 @@ Returns NULL when given data is null, given key is null or when the algorithm is
 
 ## EXAMPLES
 
-```cpp
+```cs
 hash = HMAC_SHA256(key: "my_shared?key", data: "so much wow");
 ```
 

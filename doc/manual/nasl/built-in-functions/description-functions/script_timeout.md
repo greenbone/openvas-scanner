@@ -21,7 +21,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_timeout(320);
 ```
 

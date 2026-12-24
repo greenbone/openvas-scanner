@@ -1,10 +1,10 @@
 # Raw IP Functions
 
-## GENERAL
+## General
 
 All those functions work on blocks of data which are implemented as “pure strings". This means that you could change them with the string manipulation functions, but this is probably not very easy.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[dump_frame](dump_frame.md)** - print a datalink layer frame
 - **[dump_icmp_packet](dump_icmp_packet.md)** - prints ICMP IPv4 packets

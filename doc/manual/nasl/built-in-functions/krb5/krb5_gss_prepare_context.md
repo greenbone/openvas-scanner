@@ -29,7 +29,7 @@ Returns 0 on success otherwise it is an failure.
 
 ## EXAMPLES
 
-```c#
+```cs
 login       = string( get_kb_item( "KRB5/login_filled/0" ) );
 password    = string( get_kb_item( "KRB5/password_filled/0" ) );
 realm = string( get_kb_item( "KRB5/realm_filled/0" ) );

@@ -22,7 +22,7 @@ Meaning you do not need to test the value of `safe_checks` in those scripts.
 
 ## EXAMPLES
 
-```cpp
+```cs
 if (safe_checks())
   exit(0);
 ```

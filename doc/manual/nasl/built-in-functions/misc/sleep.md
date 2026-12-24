@@ -16,7 +16,7 @@ Sleeps the amount of given seconds.
 
 ## EXAMPLES
 
-```cpp
+```cs
 sleep(1);
 ```
 

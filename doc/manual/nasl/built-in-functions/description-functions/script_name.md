@@ -20,7 +20,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_name("Nmap (NASL wrapper)");
 ```
 

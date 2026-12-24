@@ -7,6 +7,7 @@
 ## SYNOPSIS
 
 *string* **wmi_query**(wmi_handle: *int*, query: *string*);
+
 *string* **wmi_query_rsop**(wmi_handle: *int*, query: *string*);
 
 ## DESCRIPTION

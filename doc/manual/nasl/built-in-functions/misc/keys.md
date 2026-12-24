@@ -25,7 +25,7 @@ An array of used keys within a dict or NULL when the argument is not a dict/arra
 
 ## EXAMPLES
 
-```cpp
+```cs
 a["test"] = 2;
 a[1] = 3;
 

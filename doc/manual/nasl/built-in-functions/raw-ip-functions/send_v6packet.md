@@ -15,6 +15,7 @@
 Send a list of packets, passed as unnamed arguments, with the option to listen to the answers.
 
 The arguments are:
+
 - Any number of packets to send
 - length: default length of each every packet, if a packet does not fit, its actual size is taken instead
 - pcap_active: option to capture the answers, TRUE by default

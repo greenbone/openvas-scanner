@@ -1,10 +1,10 @@
 # SMB Functions
 
-## GENERAL
+## General
 
 Provides SMB API as built-in functions to NASL via calling corresponding functions of a appropriate library. The focus is on effective files rights which can't be retrieved via [WMI](../wmi-functions/index.md).
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[smb_close](smb_close.md)** - close SMB service handle
 - **[smb_connect](smb_connect.md)** - opens a connection to a SMB service

@@ -26,7 +26,7 @@ Returns NULL when given argument is neither a dict nor an array.
 
 ## EXAMPLES
 
-```cpp
+```cs
 arr = [0, 2, 3];
 len = max_index(arr);
 ```

@@ -22,7 +22,7 @@ Returns 0 on success otherwise it is an failure.
 
 ## EXAMPLES
 
-```c#
+```cs
 result = krb5_gss_init();
 if (krb5_is_failure(result)) {
 	exit(42);

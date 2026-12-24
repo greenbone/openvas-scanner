@@ -13,6 +13,7 @@
 ## DESCRIPTION
 
 This function takes a string and appends an empty byte to each character. Its argument is:
+
 - in: the string to modify
 
 ## RETURN VALUE

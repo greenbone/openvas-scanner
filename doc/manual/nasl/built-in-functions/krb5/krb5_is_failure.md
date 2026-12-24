@@ -22,7 +22,7 @@ Returns 1 if the result code is a failure, 0 otherwise.
 
 ## EXAMPLES
 
-```c#
+```cs
 failure = krb5_is_failure();
 display(failure);
 ```

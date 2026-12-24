@@ -1,6 +1,6 @@
 # Regular Expression Functions
 
-## GENERAL
+## General
 
 A regular expression is a sequence of characters that specifies a search pattern in text. Usually such patterns are used by string-searching algorithms for "find" or "find and replace" operations on strings, or for input validation.
 
@@ -16,7 +16,7 @@ All NASL internal regex related functions like `ereg()`, `eregmatch()`, `egrep()
 
 It does **NOT** support Perl Compatible Regular Expressions (PCRE) like `\d`.
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[egrep](egrep.md)** - looks for a pattern in a string line by line and concatenates all lines the string was found
 - **[eregmatch](eregmatch.md)** - search for an pattern within a string

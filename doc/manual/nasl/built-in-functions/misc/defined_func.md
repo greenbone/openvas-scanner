@@ -24,7 +24,7 @@ Returns NULL when given data is null.
 
 ## EXAMPLES
 
-```cpp
+```cs
 if (defined_func("display"))
   display('defined');
 ```

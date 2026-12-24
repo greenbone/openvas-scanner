@@ -14,6 +14,7 @@
 - transport - an enum of transport possibilities.
 
 Possible transport values are:
+
 - `ENCAPS_AUTO` - tries to identify the transport protocol automatically
 - `ENCAPS_SSLv23` - `NORMAL:-VERS-TLS-ALL:+VERS-TLS1.0:+VERS-SSL3.0:+ARCFOUR-128:%COMPAT` 
 - `ENCAPS_SSLv2` - `NORMAL:-VERS-TLS-ALL:+VERS-TLS1.0:+VERS-SSL3.0:+ARCFOUR-128:%COMPAT` 
@@ -39,7 +40,7 @@ When either the given socket is not valid or when it was not possible to negotia
 
 ## EXAMPLES
 
-```cpp
+```cs
 port = 22;
 soc = open_sock_tcp( port, transport:ENCAPS_IP );
 if ( !soc )

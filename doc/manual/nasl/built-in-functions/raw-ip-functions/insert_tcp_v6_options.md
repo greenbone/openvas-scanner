@@ -29,7 +29,7 @@ The modified datagram
 
 **1**: insert a single option:
 
-```c#
+```cs
 ip_packet = forge_ip_v6_packet(ip_v : 4,
                      ip_hl : 5,
                      ip_tos : 0,
@@ -46,7 +46,7 @@ ip_packet = insert_tcp_v6_options(tcp: ip_packet, 2, 1234);
 
 **2**: insert a multiple options with TCPOPT_TIMESTAMP:
 
-```c#
+```cs
 ip_packet = forge_ip_v6_packet(ip_v : 4,
                      ip_hl : 5,
                      ip_tos : 0,

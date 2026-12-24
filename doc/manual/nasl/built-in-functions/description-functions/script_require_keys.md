@@ -20,7 +20,7 @@ Returns nothing.
 
 ## EXAMPLES
 
-```cpp
+```cs
 script_require_keys("ftp/login");
 ```
 

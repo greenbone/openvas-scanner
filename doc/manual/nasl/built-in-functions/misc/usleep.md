@@ -16,7 +16,7 @@ usleeps the amount of given microseconds.
 
 ## EXAMPLES
 
-```cpp
+```cs
 usleep(1);
 ```
 

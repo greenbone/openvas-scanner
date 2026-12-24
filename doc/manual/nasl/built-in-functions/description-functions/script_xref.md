@@ -31,18 +31,21 @@ Returns nothing.
 ## EXAMPLES
 
 **1**: 
-```cpp
+
+```cs
 script_xref(name:"URL", value:"https://www.debian.org/security/2008/dsa-1545");
 ```
 
 **2**:
-```cpp
+
+```cs
 //if name is "cve" is identical to call script_cve_id()
 script_xref (name: "cve", value: "CVE-2019-12345");
 ```
 
 **3**:
-```cpp
+
+```cs
 //This even works with multiple comma-separated elements like
 script_xref (name: "cve", csv: "CVE-2019-12345,CVE-2019-54321");
 ```

@@ -13,6 +13,7 @@
 ## DESCRIPTION
 
 Computes the shared secret with:
+
 - shared parameter p,
 - shared parameter g, 
 - the servers public key dh_server_pub,

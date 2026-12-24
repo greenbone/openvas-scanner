@@ -3,7 +3,7 @@
 - [Redis Data Model for OpenVAS](#redis-data-model-for-openvas)
   - [DB 0: In-Use List](#db-0-in-use-list)
   - [DB 1: NVTI Cache](#db-1-nvti-cache)
-  - [DB 2 .. DB N: Temporary KB for tasks and single scanned host](#db-2--db-n-temporary-kb-for-tasks-and-single-scanned-host)
+  - [DB 2 .. DB N: Temporary KB for tasks and single scanned host](#db-2-..-db-n-temporary-kb-for-tasks-and-single-scanned-host)
     - [Temporary KB for task](#temporary-kb-for-task)
     - [Temporary KB for a single host](#temporary-kb-for-a-single-host)
   - [Data Content Examples](#data-content-examples)
@@ -32,7 +32,7 @@ needs to set a new KB, it will start to search from DB 1.
 
 We can see this with the command line client redis-cli:
 
-```
+```console
 $ redis-cli -s /run/redis-openvas/redis.sock
 
 redis /run/redis-openvas/redis.sock> SELECT 0
@@ -53,7 +53,7 @@ use. Another way to see the same is using the command
  `HGET GVM.__GlobalDBIndex 1` to check directly if there is a key named “1” in
 the hash. If the key exist, we will get the value stored there.
 
-```
+```console
 redis /run/redis-openvas/redis.sock> HGET GVM.__GlobalDBIndex 1
 "1"
 
@@ -69,7 +69,7 @@ In DB 1 is stored the NVT’s metadata (what before was in .nvti files) and
 other information such as NVT’s timestamps and Checksums, for signature
 verification.
 
-```
+```console
 redis /run/redis-openvas/redis.sock[3]> SELECT 1
 OK
 
@@ -92,7 +92,7 @@ hosts, a network) and the port list, a list of plugins to be launched and other
 necessary data to perform the scan. When OpenVAS is started, it gets an scan-id
 as command parameter.
 
-```
+```shell
 openvas --scan-start=<scan-id>
 ```
 
@@ -112,6 +112,7 @@ as well as the the progress status of the currently scanned hosts will be stored
 in this KB.
 
 ### Temporary KB for a single host
+
 Each host to be scanned takes a new DB for the KB. The host KB is used to
 store some scan preferences and results for this specific host. When the host
 scan finished, the KB and thus the DB is deleted with all its content and
@@ -170,6 +171,7 @@ DB 2 -> 1) "internal/dbindex"
         5) "internal/acc04534-54b4-4137-a78a-c3d4441ede37/scanprefs"
         6) "internal/dd91d963-d71f-4c98-bc18-c6fae29633aa/globalscanid"
 ```
+
 ### After starting OpenVAS, during One Scan With One Host
 
 ```

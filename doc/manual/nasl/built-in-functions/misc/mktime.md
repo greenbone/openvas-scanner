@@ -34,7 +34,7 @@ Returns NULL when any given argument is invalid.
 
 ## EXAMPLES
 
-```cpp
+```cs
 ut = mktime(sec: 10, min: 10, hour: 10, mday: 10, mon: 10, year: 2022, isdst: false);
 ```
 

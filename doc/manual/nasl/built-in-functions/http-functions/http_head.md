@@ -22,7 +22,8 @@ It returns a string (the formatted request). Null on error
 ## EXAMPLES
 
 Get and display the head request:
-```cpp
+
+```cs
 req = http_head(port: 80, item: "/~root");
 display (req);
 ```

@@ -39,7 +39,8 @@ Error during pattern matching.
 ## EXAMPLES
 
 Match a string with *find_all* disabled and enabled:
-```c#
+
+```cs
 a = "abbc abbc";
 
 b = eregmatch(string: a, pattern: "a(b)(b)c");

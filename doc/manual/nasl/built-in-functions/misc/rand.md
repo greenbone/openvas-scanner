@@ -20,6 +20,6 @@ A pseudo random number.
 
 ## EXAMPLES
 
-```cpp
+```cs
 display(rand());
 ```

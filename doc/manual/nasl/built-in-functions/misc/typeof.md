@@ -16,7 +16,8 @@ Returns the type of the given argument.
 
 ## RETURN VALUE
 
-Return 
+Return
+
 - "undef" if the argument is not initialized,
 - "int" if the argument is an integer,
 - "string" if the argument is a string,
@@ -25,6 +26,6 @@ Return
 
 ## EXAMPLES
 
-```cpp
+```cs
 display(typeof('a'));
 ```

@@ -30,7 +30,7 @@ Drops the last value when the arguments are not even.
 
 ## EXAMPLES
 
-```cpp
+```cs
 a = make_array('a', 1, 2, 3);
 ```
 

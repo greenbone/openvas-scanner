@@ -1,10 +1,10 @@
-# HostFunctions
+# Host Functions
 
-## GENERAL
+## General
 
 Host functions are used to get, resolve, compare and add hosts to the vhosts list
 
-## TABLE OF CONTENT
+## Table of contents
 
 - **[add_host_name](add_host_name.md)** - add a host name to the vhost list
 - **[get_host_name](get_host_name.md)** - get the currently scanned host

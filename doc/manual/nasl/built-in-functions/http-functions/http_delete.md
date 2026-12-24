@@ -22,7 +22,8 @@ It returns a string (the formatted request). Null on error
 ## EXAMPLES
 
 Get and display the delete request:
-```cpp
+
+```cs
 url = "http://localhost/";
 file = url + "puttest" + rand() + ".html";
 req = http_delete(port: 80, item: file);
