@@ -19,6 +19,7 @@
 #include <errno.h>               /* for errno() */
 #include <glib.h>                /* for g_free() */
 #include <gvm/base/networking.h> /* for gvm_resolve_list */
+#include <gvm/util/kb.h>         /* for kb_remove_int_from_list */
 #include <stdio.h>               /* for snprintf() */
 #include <string.h>              /* for strlen() */
 #include <sys/wait.h>            /* for waitpid() */
@@ -98,6 +99,10 @@ host_rm (struct host *h)
 
   if (h->host_kb)
     {
+#ifdef FEATURE_KB_LREM
+      kb_remove_int_from_list (h->results_kb, "internal/dbindex",
+                               kb_get_kb_index (h->host_kb));
+#endif
       kb_delete (h->host_kb);
       h->host_kb = NULL;
       kb_lnk_reset (h->results_kb);
