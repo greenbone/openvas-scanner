@@ -158,27 +158,18 @@ fn strlen(s: Option<Maybe<StringOrData>>) -> usize {
         .unwrap_or(0)
 }
 
-fn substr_str(s: &str, start: usize, end: Option<usize>) -> Option<NaslValue> {
-    if start > s.len() {
-        return None;
-    }
-    Some(
-        match end {
-            Some(end) => &s[start..end],
-            None => &s[start..],
-        }
-        .into(),
-    )
-}
-
-fn substr_data(data: &[u8], start: usize, end: Option<usize>) -> Option<NaslValue> {
+/// Returns the bytes from index `start` up to and including index `end`.
+fn substr_bytes(data: &[u8], start: usize, end: Option<i64>) -> Option<&[u8]> {
     if start > data.len() {
         return None;
     }
-    match end {
-        Some(end) => Some(NaslValue::Data(data[start..end].to_vec())),
-        None => Some(NaslValue::Data(data[start..].to_vec())),
-    }
+    let end = match end {
+        Some(end) => usize::try_from(end.saturating_add(1))
+            .unwrap_or(0)
+            .min(data.len()),
+        None => data.len(),
+    };
+    Some(data.get(start..end).unwrap_or_default())
 }
 
 /// NASL function to return a substr of a string.
@@ -186,13 +177,22 @@ fn substr_data(data: &[u8], start: usize, end: Option<usize>) -> Option<NaslValu
 /// The first positional argument is the *string* to get the slice from.
 /// As a second positional argument an *int* that contains the start index for the slice is required.
 /// The optional third positional argument is an *int* and contains the end index for the slice.
-/// If not given it is set to the end of the string.
+/// The character at the end index is part of the slice.
+/// If not given or higher than the last index it is set to the end of the string.
+/// If the end index is lower than the start index an empty string is returned.
 /// If the start integer is higher than the value of the string NULL is returned.
 #[nasl_function]
-fn substr(s: StringOrData, start: usize, end: Option<usize>) -> Option<NaslValue> {
+fn substr(s: StringOrData, start: usize, end: Option<i64>) -> Option<NaslValue> {
     match s {
-        StringOrData::String(s) => substr_str(s, start, end),
-        StringOrData::Data(b) => substr_data(b, start, end),
+        StringOrData::String(s) => {
+            let slice = substr_bytes(s.as_bytes(), start, end)?;
+            // The indices count bytes, so they can split a multi-byte character.
+            Some(match std::str::from_utf8(slice) {
+                Ok(s) => s.into(),
+                Err(_) => slice.to_vec().into(),
+            })
+        }
+        StringOrData::Data(b) => Some(substr_bytes(b, start, end)?.to_vec().into()),
     }
 }
 
