@@ -18,7 +18,7 @@ The first positional argument is the *string* to get the slice from.
 
 The second positional argument is the an *int* and contains the start index for the slice.
 
-The optional third positional argument is an *int* and contains the end index for the slice. If not given it is set to the default. The default is the max value for an integer.
+The optional third positional argument is an *int* and contains the end index for the slice. The character at the end index is part of the slice. If not given it is set to the default. The default is the max value for an integer.
 
 ## RETURN VALUE
 

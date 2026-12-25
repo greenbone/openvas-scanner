@@ -64,8 +64,28 @@ fn string() {
 #[test]
 fn substr() {
     check_code_result("substr(\"hello\", 1);", "ello");
-    check_code_result("substr(\"hello\", 0, 4);", "hell");
+    check_code_result("substr(\"hello\", 0, 4);", "hello");
+    check_code_result("substr(\"hello\", 1, 3);", "ell");
+    check_code_result("substr(\"hello\", 2, 2);", "l");
+    check_code_result("substr(\"hello\", 1, 100);", "ello");
+    check_code_result("substr(\"hello\", 3, 1);", "");
+    check_code_result("substr(\"hello\", 0, -1);", "");
+    check_code_result("substr(\"\", 0, 0);", "");
     check_code_result("substr(\"hello\", 6);", Null);
+}
+
+#[test]
+fn substr_data() {
+    check_code_result("substr(raw_string(1, 2, 3), 1);", vec![2u8, 3]);
+    check_code_result("substr(raw_string(1, 2, 3), 0, 1);", vec![1u8, 2]);
+    check_code_result("substr(raw_string(1, 2, 3), 1, 100);", vec![2u8, 3]);
+    check_code_result("substr(raw_string(1, 2, 3), 2, 1);", Vec::<u8>::new());
+}
+
+#[test]
+fn substr_splits_multi_byte_character() {
+    check_code_result("substr(\"a\u{e9}\", 0, 2);", "a\u{e9}");
+    check_code_result("substr(\"a\u{e9}\", 0, 1);", vec![b'a', 0xc3]);
 }
 
 #[test]
