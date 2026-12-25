@@ -321,9 +321,14 @@ fn int(s: &NaslValue) -> i64 {
     }
 }
 
+/// Converts the number at the start of `s`, like C's `atol`: skips leading
+/// whitespace, accepts a sign and stops at the first non-digit.
+/// Returns 0 if there is no number or it does not fit into an `i64`.
 fn str_to_int(s: &str) -> i64 {
-    s.parse::<i64>()
-        .unwrap_or_else(|_| s[..s.len() - 1].parse::<i64>().unwrap_or(0))
+    let s = s.trim_ascii_start();
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+    let rest = unsigned.trim_start_matches(|c: char| c.is_ascii_digit());
+    s[..s.len() - rest.len()].parse().unwrap_or(0)
 }
 
 /// NASL function that replaces a substring in one string with another string.

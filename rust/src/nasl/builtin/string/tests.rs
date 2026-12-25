@@ -182,8 +182,27 @@ fn int() {
     check_code_result(r#"int("123");"#, 123);
     check_code_result(r#"int(123);"#, 123);
     check_code_result(r#"int("123x");"#, 123);
-    check_code_result(r#"int("123xx");"#, 0);
+    check_code_result(r#"int("123xx");"#, 123);
     check_code_result(r#"int(TRUE);"#, 1);
+}
+
+#[test]
+fn int_leading_number() {
+    check_code_result(r#"int("80/tcp");"#, 80);
+    check_code_result(r#"int('4\r\n');"#, 4);
+    check_code_result(r#"int(" 42");"#, 42);
+    check_code_result(r#"int("-5 dB");"#, -5);
+    check_code_result(r#"int("+7");"#, 7);
+    check_code_result("int('5\u{e9}');", 5);
+}
+
+#[test]
+fn int_without_number() {
+    check_code_result(r#"int("");"#, 0);
+    check_code_result(r#"int('');"#, 0);
+    check_code_result(r#"int("-");"#, 0);
+    check_code_result(r#"int("abc1");"#, 0);
+    check_code_result(r#"int("99999999999999999999");"#, 0);
 }
 
 #[test]
