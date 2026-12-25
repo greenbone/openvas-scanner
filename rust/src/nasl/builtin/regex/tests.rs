@@ -146,3 +146,63 @@ fn eregmatch_first() {
         vec!["Bar".to_string()],
     );
 }
+
+#[test]
+fn eregmatch_groups() {
+    let mut t = TestBuilder::default();
+    t.run(r#"string = "abbc abbc";"#);
+    t.ok(
+        r#"eregmatch(string: string, pattern: "a(b)(b)c");"#,
+        vec!["abbc", "b", "b"],
+    );
+    t.ok(
+        r#"eregmatch(string: string, pattern: "a(b)(b)c", find_all: TRUE);"#,
+        vec!["abbc", "b", "b", "abbc", "b", "b"],
+    );
+}
+
+#[test]
+fn eregmatch_unmatched_group() {
+    let mut t = TestBuilder::default();
+    t.ok(
+        r#"eregmatch(string: "b", pattern: "(a)?(b)(c)?");"#,
+        vec![
+            NaslValue::from("b"),
+            NaslValue::Null,
+            NaslValue::from("b"),
+            NaslValue::Null,
+        ],
+    );
+    t.ok(
+        r#"eregmatch(string: "ab", pattern: "(a)|(b)", find_all: TRUE);"#,
+        vec!["a", "a", "b"],
+    );
+}
+
+#[test]
+fn eregmatch_no_match() {
+    let mut t = TestBuilder::default();
+    t.ok(
+        r#"eregmatch(string: "foo", pattern: "(bar)");"#,
+        NaslValue::Null,
+    );
+    t.ok(
+        r#"eregmatch(string: "foo", pattern: "(bar)", find_all: TRUE);"#,
+        Vec::<NaslValue>::new(),
+    );
+}
+
+#[test]
+fn ereg_replace_back_references() {
+    let mut t = TestBuilder::default();
+    t.run(r#"string = "Server: Apache/2.4.58";"#);
+    t.ok(
+        r#"ereg_replace(string: string, pattern: "Server: ([A-Za-z]+)/([0-9.]+)", replace: "\2 \1 (\0)");"#,
+        "2.4.58 Apache (Server: Apache/2.4.58)",
+    );
+    // References without a matching group and `$` are not special.
+    t.ok(
+        r#"ereg_replace(string: "ab", pattern: "(a)|(x)", replace: "\1\2\3$1");"#,
+        r"a\2\3$1b",
+    );
+}

@@ -6,7 +6,7 @@
 mod tests;
 
 use crate::nasl::prelude::*;
-use regex::{Regex, RegexBuilder};
+use regex::{Captures, Regex, RegexBuilder};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -35,6 +35,28 @@ fn make_regex(pattern: &str, icase: bool, multiline: bool) -> Result<Regex, Rege
         Ok(re) => Ok(re),
         Err(e) => Err(RegexError::BuildingError(e)),
     }
+}
+
+/// Expand the back references `\0` to `\9` of `replace` with the groups of a match.
+/// References to groups that do not exist or did not take part in the match are
+/// kept as they are, as in the C implementation.
+fn expand_back_references(replace: &str, captures: &Captures) -> String {
+    let mut expanded = String::with_capacity(replace.len());
+    let mut chars = replace.chars().peekable();
+    while let Some(c) = chars.next() {
+        let group = (c == '\\')
+            .then(|| chars.peek()?.to_digit(10))
+            .flatten()
+            .and_then(|index| captures.get(index as usize));
+        match group {
+            Some(group) => {
+                expanded.push_str(group.as_str());
+                chars.next();
+            }
+            None => expanded.push(c),
+        }
+    }
+    expanded
 }
 
 /// Matches a string against a regular expression.
@@ -67,7 +89,8 @@ fn ereg(
 /// Search for a pattern in a string and replace it.
 /// - string  String to search the pattern in
 /// - pattern pattern to search in the string for
-/// - replace string to replace the pattern with
+/// - replace string to replace the pattern with. `\1` to `\9` refer to the groups
+///   of the pattern, `\0` to the whole match.
 /// - icase   case insensitive flag
 /// - rnul    replace the null char in the string. Default TRUE.
 ///
@@ -87,8 +110,11 @@ fn ereg_replace(
     let string = parse_search_string(&string, rnul, true);
     let re = make_regex(&pattern.to_string(), icase, false)?;
 
+    let replace = replace.to_string();
     let out = re
-        .replace_all(string, replace.to_string().as_str())
+        .replace_all(string, |captures: &Captures| {
+            expand_back_references(&replace, captures)
+        })
         .to_string();
     Ok(out)
 }
@@ -131,9 +157,10 @@ fn egrep(
 /// - find_all Boolean, to find all matches
 /// - rnul replace the null char in the string. Default TRUE.
 ///
-/// Return an array with the first match (find_all: False)
-/// or an array with all matches (find_all: TRUE).
-/// NULL or empty if no match was found.
+/// Return an array with the first match followed by its groups (find_all: FALSE)
+/// or an array with all matches, each followed by its groups (find_all: TRUE).
+/// With find_all: FALSE, a group that did not take part in the match is NULL.
+/// If no match was found, return NULL (find_all: FALSE) or an empty array (find_all: TRUE).
 #[nasl_function(named(string, pattern, find_all, icase, rnul))]
 fn eregmatch(
     string: NaslValue,
@@ -150,18 +177,30 @@ fn eregmatch(
     let string = parse_search_string(&string, rnul, true);
     let re = make_regex(&pattern.to_string(), icase, true)?;
 
-    let matches = match find_all {
-        true => re
-            .find_iter(string)
-            .map(|m| NaslValue::String(m.as_str().to_string()))
-            .collect(),
-        false => match re.find(string) {
-            Some(s) => vec![NaslValue::String(s.as_str().to_string())],
-            None => vec![],
-        },
-    };
+    if find_all {
+        // As in the C implementation, the groups of a match end at the first one
+        // that did not take part in it.
+        let matches = re
+            .captures_iter(string)
+            .flat_map(|captures| {
+                captures
+                    .iter()
+                    .map_while(|group| group.map(|m| m.as_str().into()))
+                    .collect::<Vec<NaslValue>>()
+            })
+            .collect();
+        return Ok(NaslValue::Array(matches));
+    }
 
-    Ok(NaslValue::Array(matches))
+    Ok(match re.captures(string) {
+        Some(captures) => NaslValue::Array(
+            captures
+                .iter()
+                .map(|group| group.map_or(NaslValue::Null, |m| m.as_str().into()))
+                .collect(),
+        ),
+        None => NaslValue::Null,
+    })
 }
 
 pub struct RegularExpressions;
